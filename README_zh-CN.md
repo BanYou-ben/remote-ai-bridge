@@ -1,8 +1,31 @@
-# Remote AI Bridge（RAB）
+# Remote AI Bridge
 
 [English](README.md) · [Windows 桌面使用说明](README-DESKTOP-ZH.md) · [版本日志](CHANGELOG.md)
 
-Remote AI Bridge 是面向开发和科研人员的 Windows SSH 反向隧道管理工具。它将现有 Windows 本地 HTTP/Mixed 代理连接到已获授权的 Linux 服务器回环端点，并提供连接管理、故障检测与 AI 辅助诊断。当前 R11 桌面候选版本为 `0.5.0rc11`，使用 Vue 3、Edge WebView2 和受保护的本地 FastAPI 服务。
+**让已获授权的 Linux 科研服务器使用 Windows 本地代理，不再手动维护 SSH 反向隧道。** 在一个桌面工具中完成连接、状态监控、故障定位和经验证的连接恢复。
+
+[**下载 Windows x64 便携版 — v0.5.0-rc11（预发布）**](https://github.com/BanYou-ben/remote-ai-bridge/releases/download/v0.5.0-rc11/Remote-AI-Bridge-v0.5.0-rc11-windows-x64-portable.zip)
+
+[版本说明及运行前提](https://github.com/BanYou-ben/remote-ai-bridge/releases/tag/v0.5.0-rc11) · [SHA-256 校验值](https://github.com/BanYou-ben/remote-ai-bridge/releases/download/v0.5.0-rc11/SHA256SUMS.txt) · [上一正式版 v0.4.0](https://github.com/BanYou-ben/remote-ai-bridge/releases/tag/v0.4.0)
+
+![R11 Windows 桌面实际界面：连接状态、隧道端点与按需打开的 AI 助手，合成服务器配置](docs/media/r11-desktop.png)
+
+*R11 实际桌面截图，使用隔离测试数据。AI 助手可选。*
+
+## 快速开始
+
+1. Windows 10/11 x64 用户按需安装官方 [Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)、[.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48)、[Visual C++ x64 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)和 [OpenSSH Client](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse)。
+2. 下载**预发布版** ZIP，完整解压（保留 `_internal` 目录），双击 `RemoteAIBridge.exe`。
+3. 启动自己的本机回环 HTTP/Mixed 代理，添加已获授权的 Linux SSH 服务器，从可信渠道核对主机指纹，再连接。
+4. 出现问题时运行连接诊断。如需 AI 助手，在设置中配置自己的 DeepSeek API Key；模型服务可能收费。
+
+本项目不是 VPN，也不内置代理服务。它管理的是**已有**本地代理的反向隧道，不授予未经授权的服务器或服务访问权限。
+
+## 故障定位、确认修复、独立复核
+
+![R11 隔离验收实际截图：检查本地代理失败证据及修复方案，随后同一合成配置通过七阶段复核](docs/media/r11-repair-test.gif)
+
+*10 秒测试步骤动画，由真实 WebView2 验收阶段截图组成，并非录屏或真实远端/模型演示。限定修复操作需要明确确认，独立复核通过后才显示成功。*
 
 ## 核心功能
 

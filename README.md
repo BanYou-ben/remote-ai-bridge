@@ -1,8 +1,31 @@
-# Remote AI Bridge (RAB)
+# Remote AI Bridge
 
-[简体中文](README_zh-CN.md) · [Windows desktop guide](README-DESKTOP-ZH.md) · [Changelog](CHANGELOG.md)
+[简体中文](README_zh-CN.md) · [Desktop guide (中文)](README-DESKTOP-ZH.md) · [Changelog](CHANGELOG.md)
 
-Remote AI Bridge is a Windows-local SSH reverse-tunnel manager with AI-assisted diagnostics. It connects an existing Windows loopback HTTP/Mixed proxy to an authorized Linux server's loopback endpoint. The R11 desktop candidate (`0.5.0rc11`) uses Vue 3 inside Edge WebView2, backed by a protected local FastAPI service.
+**Let your authorized Linux research server use your Windows local proxy, without manually managing SSH reverse tunnels.** Connect, monitor, diagnose and safely recover from connection failures in one desktop app.
+
+[**Download for Windows x64 — v0.5.0-rc11 (pre-release)**](https://github.com/BanYou-ben/remote-ai-bridge/releases/download/v0.5.0-rc11/Remote-AI-Bridge-v0.5.0-rc11-windows-x64-portable.zip)
+
+[Release notes & prerequisites](https://github.com/BanYou-ben/remote-ai-bridge/releases/tag/v0.5.0-rc11) · [SHA-256 checksums](https://github.com/BanYou-ben/remote-ai-bridge/releases/download/v0.5.0-rc11/SHA256SUMS.txt) · [Previous stable release v0.4.0](https://github.com/BanYou-ben/remote-ai-bridge/releases/tag/v0.4.0)
+
+![R11 Windows desktop showing connection status, tunnel endpoints and optional AI assistant; synthetic server profile](docs/media/r11-desktop.png)
+
+*Actual R11 desktop screenshot with synthetic test data. The AI assistant is optional.*
+
+## Get started
+
+1. On Windows 10/11 x64, install the official [Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), [.NET Framework 4.8+](https://dotnet.microsoft.com/download/dotnet-framework/net48), [Visual C++ x64 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) and [OpenSSH Client](https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse) if missing.
+2. Download the **pre-release** ZIP, extract the entire directory (including `_internal`), and open `RemoteAIBridge.exe`.
+3. Ensure your own loopback HTTP/Mixed proxy is running. Add your authorized Linux SSH server, verify its host fingerprint against a trusted source, and connect.
+4. Use connection diagnostics if needed. To enable AI assistance, configure your own DeepSeek API key in Settings; AI requests may incur provider charges.
+
+This is not a VPN or a bundled proxy service. It manages a reverse tunnel for an **existing** local proxy, rather than granting access to servers or services you are not authorized to use.
+
+## From fault evidence to verified recovery
+
+![Two actual isolated R11 QA screenshots: review local proxy failure and repair proposal, then verify seven checks on the same synthetic profile](docs/media/r11-repair-test.gif)
+
+*10-second test-step animation assembled from actual WebView2 QA screenshots, not a screen recording or live remote/AI demonstration. The app requires explicit confirmation before a limited repair and reports success only after independent verification.*
 
 ## Features
 
