@@ -70,6 +70,14 @@ class ProfileStore:
         state.validate()
         self._write_json(self._runtime_path(state.profile_name), state.to_dict())
 
+    def runtime_evidence_exists(self, name: str) -> bool:
+        """Check metadata presence without parsing or treating inaccessible data as absent."""
+        try:
+            self._runtime_path(name).lstat()
+        except FileNotFoundError:
+            return False
+        return True
+
     def load_runtime(self, name: str) -> RuntimeState | None:
         path = self._runtime_path(name)
         if not path.exists():

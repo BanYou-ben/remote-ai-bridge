@@ -22,12 +22,14 @@ class LangChainToolBridge:
         *,
         profile_alias: str = "selected_profile",
         allowed_names: frozenset[str] | None = None,
+        control=None,
     ) -> None:
         self.registry = registry
         self.profile_name = profile_name
         self.profile_alias = profile_alias
         self.sanitize = sanitize
         self.allowed_names = allowed_names
+        self.control = control
         self.targets: dict[str, str] = {}
 
     def build_tools(self) -> list[StructuredTool]:
@@ -50,6 +52,8 @@ class LangChainToolBridge:
 
     def _handler(self, name: str):
         def execute(**kwargs):
+            if self.control is not None:
+                self.control.check_tool(name, kwargs)
             def denied(code):
                 safe = self.sanitize(name, {"ok": False, "data": {}, "error_code": code})
                 safe["error_code"] = code
@@ -73,7 +77,11 @@ class LangChainToolBridge:
                 if target is None:
                     return denied("APPLICATION_TARGET_INVALID")
                 args["target_name"] = target
+            if self.control is not None:
+                self.control.check()
             result = self.registry.execute(name, args)
+            if self.control is not None:
+                self.control.check()
             if name == "list_application_targets" and result.ok:
                 safe_targets = []
                 for target in result.data.get("targets", [])[:100]:

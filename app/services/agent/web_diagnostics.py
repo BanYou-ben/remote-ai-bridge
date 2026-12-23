@@ -7,6 +7,7 @@ import threading
 from app.redaction import redact
 from app.services.agent.agent_contract import AgentObservation, AgentRequest, AgentState, ToolCallDecision
 from app.services.agent.agent_runner import AgentRunner
+from app.services.agent.run_control import RunControl
 from app.services.ai.schemas import DiagnosticEvidence
 
 
@@ -29,6 +30,48 @@ EVIDENCE_IDS = frozenset({
     "system.remote.load", "system.remote.processes", "system.remote.services",
 })
 
+# Fixed vocabulary only: never send raw remote details or arbitrary error text.
+SAFE_FAILURES = {
+    'LOCAL_PROXY_REFUSED': 'Local proxy refused the connection',
+    'LOCAL_PROXY_TIMEOUT': 'Local proxy connection timed out',
+    'LOCAL_PROXY_UNREACHABLE': 'Local proxy is unreachable',
+    'PROXY_HANDSHAKE_TIMEOUT': 'Proxy handshake timed out',
+    'PROXY_HANDSHAKE_IO_ERROR': 'Proxy handshake failed',
+    'NOT_HTTP_PROXY': 'Endpoint is not an HTTP proxy',
+    'PROXY_CONNECT_REJECTED': 'Proxy rejected the CONNECT request',
+    'ENDPOINT_TIMEOUT': 'Endpoint request timed out',
+    'ENDPOINT_UNREACHABLE': 'Endpoint is unreachable',
+    'SSH_DNS_RESOLUTION_FAILED': 'SSH target DNS resolution failed',
+    'SSH_TCP_REFUSED': 'SSH TCP connection refused',
+    'SSH_TCP_TIMEOUT': 'SSH TCP connection timed out',
+    'SSH_TCP_UNREACHABLE': 'SSH TCP target unreachable',
+    'SSH_CONFIG_INVALID': 'SSH target configuration is invalid',
+    'NO_RUNTIME_STATE': 'No tunnel runtime state exists',
+    'PROCESS_IDENTITY_MISMATCH': 'Tunnel process identity does not match',
+    'TUNNEL_EXITED': 'Tunnel process exited',
+    'UNSAFE_REMOTE_BINDING': 'Remote listener binding is unsafe',
+    'LISTENER_ABSENT': 'Remote listener is absent',
+    'REMOTE_CHECK_FAILED': 'Remote listener check failed',
+    'REMOTE_ENDPOINT_TIMEOUT': 'Remote endpoint request timed out',
+    'REMOTE_ENDPOINT_UNREACHABLE': 'Remote endpoint is unreachable',
+    'REMOTE_MEMORY_PRESSURE': 'Available memory is below threshold',
+    'REMOTE_DISK_PRESSURE': 'Disk usage is above threshold',
+    'REMOTE_LOAD_PRESSURE': 'System load is above threshold',
+    'REMOTE_FAILED_SERVICES': 'Failed system services were detected',
+    'REMOTE_SYSTEM_UNAVAILABLE': 'Remote system checks are unavailable',
+    'APPLICATION_SERVICE_NOT_CONFIGURED': 'Application service is not configured',
+    'APPLICATION_SERVICE_STATUS_UNAVAILABLE': 'Application service status is unavailable',
+    'APPLICATION_SERVICE_MANAGER_UNAVAILABLE': 'Application service manager is unavailable',
+    'APPLICATION_SERVICE_STATUS_INVALID': 'Application service status is invalid',
+    'APPLICATION_SERVICE_NOT_FOUND': 'Application service was not found',
+    'APPLICATION_SERVICE_INACTIVE': 'Application service is inactive',
+    'APPLICATION_HEALTH_NOT_CONFIGURED': 'Application health check is not configured',
+    'APPLICATION_HEALTH_TIMEOUT': 'Application health check timed out',
+    'APPLICATION_HEALTH_UNREACHABLE': 'Application health endpoint is unreachable',
+    'APPLICATION_HEALTH_INVALID_RESPONSE': 'Application health response is invalid',
+    'APPLICATION_HEALTH_UNHEALTHY': 'Application health check failed',
+}
+
 
 def create_deepseek_model(secret: str):
     from langchain_deepseek import ChatDeepSeek
@@ -42,8 +85,7 @@ def create_deepseek_model(secret: str):
             return super().bind_tools(tools, tool_choice=tool_choice, **kwargs)
 
     return DeepSeekCompatibleChat(model="deepseek-flash", api_key=secret,
-                        base_url="https://api.deepseek.com", timeout=30, max_retries=0,
-                        max_tokens=1024)
+                        base_url="https://api.deepseek.com", timeout=30, max_retries=0)
 
 
 def safe_question(value: str, secret: str = "") -> str:
@@ -62,9 +104,10 @@ def _safe_evidence(item: DiagnosticEvidence) -> DiagnosticEvidence | None:
         return None
     if item.category != item.id.split(".", 1)[0] or item.status not in {"PASS", "FAIL", "SKIP"}:
         return None
+    code = item.error_code if item.error_code in SAFE_FAILURES else None
     return DiagnosticEvidence(
         id=item.id, category=item.id.split(".", 1)[0], name=item.id,
-        status=item.status, detail="Diagnostic check result", error_code=None,
+        status=item.status, detail=SAFE_FAILURES.get(code, "Diagnostic check result"), error_code=code,
         http_status=item.http_status if item.http_status in (200, 401, 403) else None,
     )
 
@@ -136,19 +179,21 @@ class MinimizedAgentModel:
         return decision
 
 
-def run_web_diagnostics(registry, model, profile_name: str, question: str, secret: str, *, max_model_calls: int = 6):
+def run_web_diagnostics(registry, model, profile_name: str, question: str, secret: str, *, max_model_calls: int | None = None, cancel_event=None, deadline_seconds=120, clock=None):
     # Keep the older model protocol available to existing local validation callers.
     # The production DeepSeek factory always returns a LangChain chat model.
     if callable(getattr(model, "decide", None)) and not callable(getattr(model, "bind_tools", None)):
-        return AgentRunner(registry, MinimizedAgentModel(model, profile_name, secret), max_steps=6).run(
+        control = RunControl(cancel_event, timeout_seconds=deadline_seconds, guard_repeated_tools=max_model_calls is None, clock=clock)
+        return AgentRunner(registry, MinimizedAgentModel(model, profile_name, secret), max_steps=max_model_calls, control=control).run(
             AgentRequest(profile_name, question)
         )
     from app.services.agent.langchain_runtime import run_langchain_diagnostics
-    return run_langchain_diagnostics(registry, model, profile_name, question, secret, max_model_calls=max_model_calls)
+    return run_langchain_diagnostics(registry, model, profile_name, question, secret, max_model_calls=max_model_calls, cancel_event=cancel_event, deadline_seconds=deadline_seconds, clock=clock)
 
 
 def public_result(result, secret: str) -> dict[str, object]:
     allowed_evidence = {}
+    observed_statuses = {}
     for observation in result.observations:
         values = observation.data.get("evidence", [])
         if isinstance(values, list):
@@ -158,6 +203,16 @@ def public_result(result, secret: str) -> dict[str, object]:
                     allowed_evidence[identifier] = {
                         "id": identifier, "status": item.get("status") if item.get("status") in ("PASS", "FAIL", "SKIP") else "SKIP",
                     }
+                    code = item.get("error_code")
+                    if isinstance(code, str) and code in SAFE_FAILURES:
+                        allowed_evidence[identifier]["error_code"] = code
+                    if result.status == "partial":
+                        observed_statuses.setdefault(identifier, set()).add(allowed_evidence[identifier]["status"])
+    # Preserve the actual latest check status and disclose conflicts explicitly
+    # instead of inventing SKIP or implying the later result resolves the issue.
+    for identifier, statuses in observed_statuses.items():
+        if len(statuses) > 1:
+            allowed_evidence[identifier]["observed_statuses"] = sorted(statuses)
     diagnosis = result.diagnosis
     return {
         "status": result.status,
@@ -168,5 +223,9 @@ def public_result(result, secret: str) -> dict[str, object]:
             "stage": safe_question(diagnosis.diagnosis_stage, secret),
             "summary": safe_question(diagnosis.summary, secret),
             "evidence_ids": [item for item in diagnosis.evidence_ids if item in allowed_evidence],
+            "possible_causes": [safe_question(item, secret) for item in diagnosis.possible_causes],
+            "recommended_actions": [safe_question(item, secret) for item in diagnosis.recommended_actions],
+            "confidence": diagnosis.confidence,
+            "verdict": diagnosis.verdict,
         },
     }

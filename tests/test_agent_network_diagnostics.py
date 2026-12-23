@@ -106,6 +106,7 @@ def _diagnosis(*, evidence_ids: tuple[str, ...]) -> StructuredDiagnosis:
         possible_causes=("The SSH endpoint did not respond.",),
         recommended_actions=("Check the SSH network path.",),
         confidence="high",
+        verdict="fault",
     )
 
 

@@ -381,6 +381,7 @@ def _diagnosis(
         possible_causes=("The application returned an unhealthy status.",),
         recommended_actions=("Inspect the application without changing it.",),
         confidence="high",
+        verdict="fault",
     )
 
 

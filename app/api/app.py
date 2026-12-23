@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 def create_app(
     state_dir: Path | None = None,
     services: AppServices | None = None,
+    *,
+    api_prefix: str = "",
+    public_docs: bool = True,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -43,7 +46,12 @@ def create_app(
                     extra={"runtime_shutdown_completed": False},
                 )
 
-    application = FastAPI(title="Remote AI Bridge API", lifespan=lifespan)
+    application = FastAPI(
+        title="Remote AI Bridge API", lifespan=lifespan,
+        docs_url="/docs" if public_docs else None,
+        redoc_url="/redoc" if public_docs else None,
+        openapi_url="/openapi.json" if public_docs else None,
+    )
 
     @application.middleware("http")
     async def unexpected_error_boundary(request: Request, call_next):
@@ -55,7 +63,7 @@ def create_app(
 
     application.add_exception_handler(RABError, rab_error_handler)
     application.add_exception_handler(RequestValidationError, request_validation_error_handler)
-    application.include_router(router)
+    application.include_router(router, prefix=api_prefix)
     return application
 
 

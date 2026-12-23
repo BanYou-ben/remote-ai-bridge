@@ -31,6 +31,7 @@ def _diagnosis_payload(**overrides: object) -> dict[str, object]:
     payload: dict[str, object] = {
         "summary": "The tunnel process exited.",
         "diagnosis_stage": "connection.tunnel",
+        "verdict": "fault",
         "evidence_ids": ["connection.tunnel.process"],
         "possible_causes": ["The SSH transport ended."],
         "recommended_actions": ["Run diagnostics again."],

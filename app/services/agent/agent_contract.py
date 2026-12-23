@@ -117,10 +117,16 @@ class AgentRunResult:
     message: str = ""
 
     def __post_init__(self) -> None:
-        if self.status not in {"completed", "failed"}:
+        if self.status not in {"completed", "partial", "failed"}:
             raise ValueError("invalid agent run status")
         if self.status == "completed" and self.diagnosis is None:
             raise ValueError("completed agent run requires a diagnosis")
+        if self.status == "partial" and (
+            self.diagnosis is None or self.error_code != "AGENT_DIAGNOSIS_INVALID"
+            or self.diagnosis.verdict not in {"fault", "unknown"}
+            or self.diagnosis.confidence != "low"
+        ):
+            raise ValueError("partial agent run requires a low-confidence evidence fallback")
         if self.status == "failed" and self.diagnosis is not None:
             raise ValueError("failed agent run cannot include a diagnosis")
         object.__setattr__(self, "message", redact(self.message))

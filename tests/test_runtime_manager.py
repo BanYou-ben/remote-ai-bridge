@@ -404,7 +404,12 @@ def test_profile_deleted_between_start_and_lock_never_touches_network(tmp_path):
 
     manager.start("server")
     assert entered.wait(0.5)
-    profiles.delete("server")
+    # An independent process/store can remove a profile; the service now
+    # rejects deletion while a worker is registered in this manager.
+    with pytest.raises(RABError) as exc:
+        profiles.delete("server")
+    assert exc.value.code == "PROFILE_BUSY"
+    store.delete_profile("server")
     release.set()
     manager.wait("server", 0.5)
 
@@ -856,3 +861,15 @@ def test_interrupted_wait_still_stops_manager_owned_worker_gracefully(tmp_path, 
     assert store.load_runtime("server") is None
     inspector.terminate_owned.assert_called_once()
     disconnect.assert_not_called()
+
+
+def test_request_shutdown_immediately_signals_owned_workers_and_prevents_new_connections(tmp_path):
+    manager, created, _, _, _ = manager_with_fakes(tmp_path)
+    manager.start("server")
+    wait_started(created[0])
+    manager.request_shutdown()
+    assert manager._workers["server"].stop_event.is_set()
+    with pytest.raises(RABError):
+        manager.start("server")
+    assert manager.shutdown().completed
+    assert len(created)==1

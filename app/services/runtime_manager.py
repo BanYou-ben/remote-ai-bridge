@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import threading
+import uuid
 from typing import Callable
 
 from app.domain.errors import RABError
@@ -67,20 +69,29 @@ class RuntimeManager:
         self._registry_lock = threading.RLock()
         self._workers: dict[str, _Worker] = {}
         self._stopping_profiles: set[str] = set()
+        self._deleting_profiles: set[str] = set()
+        self._repairing_profiles: set[str] = set()
+        self._runtime_generations: dict[str, str] = {}
         self._closed = False
         self._supervisor_factory = supervisor_factory or self._new_supervisor
+        if isinstance(self.profiles, ProfileService):
+            self.profiles.bind_runtime_delete_guard(self._guard_profile_delete)
 
-    def start(self, name: str) -> SupervisorSnapshot:
+    def start(self, name: str, *, expected_profile=None, expected_no_runtime: bool = False) -> SupervisorSnapshot:
         with self._registry_lock:
             self._ensure_start_allowed(name)
-        self.profiles.get(name)
-        with self._registry_lock:
-            self._ensure_start_allowed(name)
+            profile = self.profiles.get(name)
+            if expected_profile is not None and profile != expected_profile:
+                raise RABError('CONNECT_PROFILE_CHANGED', 'profile changed; request confirmation again')
             current = self._workers.get(name)
             if current is not None and not current.finished_event.is_set():
                 return current.supervisor.snapshot()
 
             supervisor = self._supervisor_factory(name)
+            if expected_profile is not None:
+                supervisor.expected_profile = expected_profile
+            if expected_no_runtime:
+                supervisor.expected_no_runtime = True
             stop_event = threading.Event()
             finished_event = threading.Event()
             thread = threading.Thread(
@@ -91,12 +102,14 @@ class RuntimeManager:
             )
             worker = _Worker(supervisor, stop_event, finished_event, thread)
             self._workers[name] = worker
+            self._runtime_generations[name] = uuid.uuid4().hex
             thread.start()
             return supervisor.snapshot()
 
     def stop(self, name: str, timeout: float | None = None) -> RuntimeStopResult:
         with self._registry_lock:
             self._begin_profile_stop(name)
+            self._runtime_generations[name] = uuid.uuid4().hex
             worker = self._workers.get(name)
             if worker is not None and not worker.finished_event.is_set():
                 worker.stop_event.set()
@@ -127,6 +140,19 @@ class RuntimeManager:
                 snapshot = worker.supervisor.snapshot()
                 if not worker.finished_event.is_set():
                     return replace(snapshot, supervised=True)
+                # An independent process may delete a stopped profile. Only
+                # prune the confirmed-stopped, ownership-free terminal cache.
+                if (snapshot.state is SupervisorState.STOPPED
+                        and not snapshot.runtime_present
+                        and snapshot.process_alive is not True):
+                    try:
+                        self.profiles.get(name)
+                    except RABError as exc:
+                        if exc.code != "PROFILE_NOT_FOUND":
+                            raise
+                        if self.store.load_runtime(name) is None:
+                            self._workers.pop(name, None)
+                            raise
                 return replace(snapshot, supervised=False)
 
         self.profiles.get(name)
@@ -159,18 +185,30 @@ class RuntimeManager:
         )
 
     def list_status(self) -> tuple[SupervisorSnapshot, ...]:
-        names = {profile.name for profile in self.profiles.list()}
         with self._registry_lock:
+            names = {profile.name for profile in self.profiles.list()}
             names.update(self._workers)
-        return tuple(self.status(name) for name in sorted(names))
+            rows = []
+            for name in sorted(names):
+                try:
+                    rows.append(self.status(name))
+                except RABError as exc:
+                    if exc.code != "PROFILE_NOT_FOUND":
+                        raise
+            return tuple(rows)
 
-    def shutdown(self, timeout: float | None = None) -> RuntimeShutdownResult:
+    def request_shutdown(self) -> None:
+        """Stop accepting connections and signal owned workers immediately."""
         with self._registry_lock:
             self._closed = True
-            workers = tuple(self._workers.items())
-            for _, worker in workers:
+            for worker in self._workers.values():
                 if not worker.finished_event.is_set():
                     worker.stop_event.set()
+
+    def shutdown(self, timeout: float | None = None) -> RuntimeShutdownResult:
+        self.request_shutdown()
+        with self._registry_lock:
+            workers = tuple(self._workers.items())
 
         limit = self.shutdown_timeout if timeout is None else timeout
         results: list[RuntimeStopResult] = []
@@ -216,6 +254,88 @@ class RuntimeManager:
         worker.finished_event.wait(timeout)
         return self.status(name)
 
+    @contextmanager
+    def repair_guard(self, name: str):
+        """Reserve just this profile while read-only preparation/confirmation runs."""
+        with self._registry_lock:
+            self._ensure_start_allowed(name)
+            self._repairing_profiles.add(name)
+        try:
+            yield
+        finally:
+            with self._registry_lock:
+                self._repairing_profiles.discard(name)
+
+    def _repair_idle_locked(self, name: str):
+        if name not in self._repairing_profiles or self._closed:
+            raise RABError("REPAIR_PROFILE_BUSY", "repair operation is unavailable")
+        current = self._workers.get(name)
+        if (name in self._stopping_profiles or name in self._deleting_profiles
+                or (current is not None and not current.finished_event.is_set())
+                or self.store.load_runtime(name) is not None):
+            raise RABError("REPAIR_PROFILE_BUSY", "safely stop and resolve existing runtime before repair")
+        profile = self.profiles.get(name)
+        snapshot = self.status(name)
+        if (snapshot.state not in {SupervisorState.STOPPED, SupervisorState.FAILED, SupervisorState.UNSUPERVISED}
+                or snapshot.supervised or snapshot.runtime_present or snapshot.process_alive is True
+                or snapshot.pid is not None or snapshot.tunnel_id is not None
+                or snapshot.error_code in {"PROCESS_IDENTITY_MISMATCH", "PROCESS_STOP_FAILED", "PROCESS_STOP_TIMEOUT", "RUNTIME_STATE_UNAVAILABLE", "SUPERVISOR_FAILED"}):
+            raise RABError("REPAIR_PROFILE_BUSY", "runtime ownership or state is not safely resolved")
+        return profile, snapshot, self._runtime_generations.get(name)
+
+    @contextmanager
+    def repair_observation(self, name: str):
+        # Keep independent supervisors/profile changes out while checking.
+        # The lock is nonblocking and no global registry lock spans probes.
+        try:
+            with self.store.supervisor_lock(name):
+                with self._registry_lock:
+                    baseline = self._repair_idle_locked(name)
+                yield baseline
+        except ProfileLockError as exc:
+            raise RABError("REPAIR_PROFILE_BUSY", "another supervisor uses this profile") from exc
+
+    def execute_repair(self, name: str, *, expected_profile, expected_generation, new_local_proxy_port=None):
+        """CAS and start a single supervisor; never stop or overwrite unknown runtime."""
+        with self._registry_lock:
+            profile, _, generation = self._repair_idle_locked(name)
+            if profile != expected_profile or generation != expected_generation:
+                raise RABError("REPAIR_EVIDENCE_CHANGED", "profile or runtime changed; prepare repair again")
+            if new_local_proxy_port is not None:
+                profile = self.profiles.update(name, {"local_proxy_port": new_local_proxy_port}, expected_profile=profile)
+            # Reenter start under the same registry lock. No other local
+            # operation can acquire the reservation during this transition.
+            self._repairing_profiles.discard(name)
+            try:
+                if self.store.load_runtime(name) is not None:
+                    raise RABError('REPAIR_PROFILE_BUSY', 'runtime evidence changed before repair start')
+                snapshot = self.start(name, expected_profile=profile, expected_no_runtime=True)
+                return profile, self._runtime_generations.get(name), snapshot
+            finally:
+                self._repairing_profiles.add(name)
+
+    def repair_verification_view(self, name: str):
+        """Local proof of current owned worker identity, without remote commands."""
+        with self._registry_lock:
+            profile = self.profiles.get(name)
+            snapshot = self.status(name)
+            generation = self._runtime_generations.get(name)
+            current = self._workers.get(name)
+            identity = None
+            if (current is not None and not current.finished_event.is_set()
+                    and name not in self._stopping_profiles and not self._closed
+                    and snapshot.state is SupervisorState.READY and snapshot.process_alive is True
+                    and snapshot.runtime_present):
+                state = self.store.load_runtime(name)
+                if (state is not None and state.profile_name == name
+                        and state.pid == snapshot.pid and state.tunnel_id == snapshot.tunnel_id
+                        and state.remote_port == profile.remote_port
+                        and self.tunnel_manager.inspector.matches(state)):
+                    # A polling supervisor may refresh probe time, but all
+                    # actual local/remote identity fields must remain equal.
+                    identity = replace(state, last_successful_probe_at=None)
+            return profile, generation, snapshot, identity
+
     def _new_supervisor(self, name: str) -> TunnelSupervisor:
         return TunnelSupervisor(
             name,
@@ -225,7 +345,51 @@ class RuntimeManager:
             self.policy,
         )
 
+    @contextmanager
+    def _guard_profile_delete(self, name: str, *, local_only: bool = False):
+        # Called with the persisted per-profile supervisor lock held. Reserve
+        # only this name, not the entire manager, while deletion checks run.
+        with self._registry_lock:
+            current = self._workers.get(name)
+            if (name in self._stopping_profiles or name in self._deleting_profiles or name in self._repairing_profiles
+                    or (current is not None and not current.finished_event.is_set())):
+                raise RABError("PROFILE_BUSY", "stop the current runtime before deleting the profile",
+                               retryable=True, details={"name": name})
+            if current is not None:
+                snapshot = current.supervisor.snapshot()
+                if (snapshot.state is not SupervisorState.STOPPED
+                        or snapshot.runtime_present or snapshot.process_alive is True
+                        or (local_only and (
+                            snapshot.pid is not None or snapshot.tunnel_id is not None
+                            or snapshot.error_code in {
+                                "PROCESS_IDENTITY_MISMATCH", "PROCESS_STOP_FAILED", "PROCESS_STOP_TIMEOUT",
+                                "RUNTIME_STATE_UNAVAILABLE", "SUPERVISOR_FAILED",
+                            }
+                        ))):
+                    raise RABError("PROFILE_BUSY", "confirm runtime cleanup before deleting the profile",
+                                   retryable=True, details={"name": name})
+            self._deleting_profiles.add(name)
+        try:
+            yield
+        except BaseException:
+            raise
+        else:
+            with self._registry_lock:
+                # ProfileService has already verified no persisted runtime
+                # remains; its store lock is still held.
+                if current is not None and self._workers.get(name) is current:
+                    self._workers.pop(name, None)
+                self._runtime_generations[name] = uuid.uuid4().hex
+        finally:
+            with self._registry_lock:
+                self._deleting_profiles.discard(name)
+
     def _ensure_start_allowed(self, name: str) -> None:
+        if name in self._repairing_profiles:
+            raise RABError("REPAIR_PROFILE_BUSY", "repair operation is in progress")
+        if name in self._deleting_profiles:
+            raise RABError("PROFILE_BUSY", "profile deletion is in progress", retryable=True,
+                           details={"name": name})
         if self._closed:
             raise RABError(
                 "RUNTIME_MANAGER_SHUTTING_DOWN",
@@ -240,6 +404,11 @@ class RuntimeManager:
             )
 
     def _begin_profile_stop(self, name: str) -> None:
+        if name in self._repairing_profiles:
+            raise RABError("REPAIR_PROFILE_BUSY", "repair operation is in progress")
+        if name in self._deleting_profiles:
+            raise RABError("PROFILE_BUSY", "profile deletion is in progress", retryable=True,
+                           details={"name": name})
         if name in self._stopping_profiles:
             raise RABError(
                 "RUNTIME_STOP_IN_PROGRESS",

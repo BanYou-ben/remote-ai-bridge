@@ -16,6 +16,7 @@ from app.services.agent.agent_contract import (
 )
 from app.services.agent.tool_contract import ToolDefinition, ToolResult
 from app.services.agent.tool_registry import ToolNotFoundError, ToolRegistry
+from app.services.agent.run_control import RunInterrupted
 from app.services.ai.diagnosis import (
     DiagnosisValidationError,
     StructuredDiagnosis,
@@ -30,24 +31,34 @@ class AgentRunner:
         registry: ToolRegistry,
         model: AgentModel,
         *,
-        max_steps: int = 6,
+        max_steps: int | None = 6,
+        control=None,
     ) -> None:
-        if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps <= 0:
+        if (max_steps is None and control is None) or (max_steps is not None and (isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps <= 0)):
             raise ValueError("max_steps must be a positive integer")
         self._registry = registry
         self._model = model
         self.max_steps = max_steps
+        self.control = control
 
     def run(self, request: AgentRequest) -> AgentRunResult:
         state = AgentState()
-        for _ in range(self.max_steps):
+        calls = 0
+        while self.max_steps is None or calls < self.max_steps:
+            calls += 1
             tools = tuple(
                 _copy_definition(item)
                 for item in self._registry.list_definitions()
                 if item.risk_level == "read_only"
             )
             try:
+                if self.control is not None:
+                    self.control.check()
                 decision = self._model.decide(request, state, tools)
+                if self.control is not None:
+                    self.control.check()
+            except RunInterrupted as exc:
+                return self._failed(state, exc.code, exc.message)
             except AgentModelError as exc:
                 return self._failed(state, exc.code, exc.message)
             except Exception:
@@ -72,7 +83,14 @@ class AgentRunner:
             if not isinstance(decision, ToolCallDecision):
                 return self._failed(state, "AGENT_DECISION_INVALID", "agent decision is invalid")
 
-            result = self._execute_tool(request, decision)
+            try:
+                if self.control is not None:
+                    self.control.check_tool(decision.tool_name, decision.arguments)
+                result = self._execute_tool(request, decision)
+                if self.control is not None:
+                    self.control.check()
+            except RunInterrupted as exc:
+                return self._failed(state, exc.code, exc.message)
             observation = AgentObservation.from_tool_result(decision.arguments, result)
             try:
                 evidence = self._collect_evidence(state.evidence, observation)
@@ -192,6 +210,7 @@ def _redact_diagnosis(diagnosis: StructuredDiagnosis) -> StructuredDiagnosis:
         possible_causes=tuple(redact(item) for item in diagnosis.possible_causes),
         recommended_actions=tuple(redact(item) for item in diagnosis.recommended_actions),
         confidence=diagnosis.confidence,
+        verdict=diagnosis.verdict,
     )
 
 

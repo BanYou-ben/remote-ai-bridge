@@ -31,6 +31,7 @@
         </RouterLink>
       </nav>
 
+      <RouterLink class="nav-link" to="/desktop"><span class="nav-label">桌面模式</span></RouterLink>
       <div class="sidebar-footer">
         <span class="local-status-dot" aria-hidden="true"></span>
         <span>本地控制台</span>

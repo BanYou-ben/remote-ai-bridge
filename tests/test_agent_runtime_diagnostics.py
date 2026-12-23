@@ -109,6 +109,7 @@ def _diagnosis(stage: str, evidence_ids: tuple[str, ...]) -> StructuredDiagnosis
         possible_causes=("A remote runtime resource is unhealthy.",),
         recommended_actions=("Review the reported runtime metrics.",),
         confidence="high",
+        verdict="fault",
     )
 
 

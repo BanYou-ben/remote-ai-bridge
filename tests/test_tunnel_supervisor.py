@@ -418,3 +418,59 @@ def test_local_proxy_terminal_cleanup_timeout_has_error_priority(tmp_path):
     assert result.error_code == "PROCESS_STOP_TIMEOUT"
     assert "LOCAL_PROXY_REFUSED" in result.message
     assert store.load_runtime("server") == active.state
+
+
+def test_verified_absent_listener_reacquires_only_owned_tunnel(tmp_path):
+    from dataclasses import replace
+    import uuid
+    supervisor,store,_,tunnel,first,history=make_supervisor(tmp_path)
+    second=ActiveStub(replace(first.state,tunnel_id=str(uuid.uuid4())))
+    queue=[first,second]
+    def acquire(_profile):
+        active=queue.pop(0);store.save_runtime(active.state);return active
+    tunnel.acquire.side_effect=acquire
+    tunnel.verify.side_effect=[(failed('Listener','LISTENER_ABSENT'),CheckResult('Endpoint',CheckStatus.SKIP,'listener absent')),(passed('Listener'),passed('Endpoint'))]
+    result=supervisor.run(ControlledEvent([False,True]))
+    assert result.state is SupervisorState.STOPPED
+    assert first.stop_calls==1 and second.stop_calls==1 and tunnel.acquire.call_count==2
+    assert store.load_runtime('server') is None
+    assert any(x.state is SupervisorState.DEGRADED and x.error_code=='LISTENER_ABSENT' and not x.runtime_present for x in history)
+    assert any(x.state is SupervisorState.READY and x.tunnel_id==second.state.tunnel_id for x in history)
+
+
+@pytest.mark.parametrize('code',['REMOTE_CHECK_FAILED','UNSAFE_REMOTE_BINDING'])
+def test_inconclusive_or_unsafe_listener_does_not_replace_owned_tunnel(tmp_path,code):
+    supervisor,_,_,tunnel,first,history=make_supervisor(tmp_path)
+    tunnel.verify.side_effect=[(failed('Listener',code),CheckResult('Endpoint',CheckStatus.SKIP,'not verified')),(passed('Listener'),passed('Endpoint'))]
+    result=supervisor.run(ControlledEvent([False,True]))
+    assert result.state is SupervisorState.STOPPED
+    assert tunnel.acquire.call_count==1 and first.stop_calls==1
+    assert any(x.state is SupervisorState.DEGRADED and x.process_alive is True for x in history)
+
+
+def test_absent_listener_with_identity_mismatch_refuses_cleanup(tmp_path):
+    supervisor,store,_,tunnel,first,_=make_supervisor(tmp_path)
+    tunnel.verify.return_value=(failed('Listener','LISTENER_ABSENT'),CheckResult('Endpoint',CheckStatus.SKIP,'listener absent'))
+    tunnel.inspector.matches.return_value=False
+    result=supervisor.run(ControlledEvent([False,True]))
+    assert result.state is SupervisorState.FAILED and result.error_code=='PROCESS_IDENTITY_MISMATCH'
+    assert first.stop_calls==0 and tunnel.acquire.call_count==1 and store.load_runtime('server')==first.state
+
+
+def test_ready_requires_current_owned_identity_after_all_health_checks(tmp_path):
+    supervisor,store,_,tunnel,first,history=make_supervisor(tmp_path)
+    tunnel.inspector.matches.return_value=False
+    result=supervisor.run(ControlledEvent([True]))
+    assert result.state is SupervisorState.FAILED and result.error_code=='PROCESS_IDENTITY_MISMATCH'
+    assert result.process_alive is False and not any(x.state is SupervisorState.READY for x in history)
+    assert first.stop_calls==0 and store.load_runtime('server')==first.state
+
+def test_repair_worker_refuses_runtime_appearing_before_supervisor_lock(tmp_path):
+    supervisor,store,_,tunnel,first,_=make_supervisor(tmp_path)
+    supervisor.expected_profile=profile()
+    supervisor.expected_no_runtime=True
+    store.save_runtime(first.state)
+    result=supervisor.run(ControlledEvent([True]))
+    assert result.state is SupervisorState.FAILED and result.error_code=="REPAIR_PROFILE_BUSY"
+    assert store.load_runtime("server")==first.state and first.stop_calls==0
+    tunnel.acquire.assert_not_called()

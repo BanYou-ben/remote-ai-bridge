@@ -43,7 +43,7 @@ def _run(responses, calls, requests):
 
 def test_sdk_http_transport_multistep_returns_grounded_diagnosis():
     calls, requests = [], []
-    diagnosis = {"summary": "SSH configuration is available", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "high"}
+    diagnosis = {"summary": "SSH configuration is available", "verdict": "healthy", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "high"}
     result = _run([(200, _response([_call("run_doctor", {"profile_name": "server"})])), (200, _response([_call("submit_diagnosis", diagnosis)]))], calls, requests)
     assert result.status == "completed"
     assert calls == ["server"]
@@ -51,6 +51,7 @@ def test_sdk_http_transport_multistep_returns_grounded_diagnosis():
     assert payload["TOOL_OBSERVATIONS"][0]["tool_name"] == "run_doctor"
     assert payload["COLLECTED_EVIDENCE"][0]["id"] == "connection.ssh.config"
     assert result.diagnosis.evidence_ids == ("connection.ssh.config",)
+    assert result.diagnosis.verdict == "healthy"
     assert requests[0]["tool_choice"] == "required"
 
 
@@ -133,7 +134,30 @@ def test_sdk_http_unexpected_tool_type_rejects_entire_response():
 
 def test_sdk_http_unobserved_evidence_is_rejected():
     calls, requests = [], []
-    diagnosis = {"summary": "invented", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "high"}
+    diagnosis = {"summary": "invented", "verdict": "fault", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "high"}
     result = _run([(200, _response([_call("submit_diagnosis", diagnosis)]))], calls, requests)
     assert result.error_code == "AGENT_MODEL_INVALID_RESPONSE"
     assert calls == []
+
+
+def test_legacy_sdk_http_pass_evidence_does_not_authorize_fault():
+    calls, requests = [], []
+    diagnosis = {"summary": "SSH configuration unavailable", "verdict": "fault",
+        "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
+        "possible_causes": [], "recommended_actions": [], "confidence": "high"}
+    result = _run([(200, _response([_call("run_doctor", {"profile_name": "server"})])),
+        (200, _response([_call("submit_diagnosis", diagnosis)]))], calls, requests)
+    assert result.error_code == "AGENT_DIAGNOSIS_INVALID"
+    assert result.diagnosis is None
+    assert calls == ["server"]
+
+def test_legacy_sdk_http_missing_verdict_fails_closed():
+    calls, requests = [], []
+    diagnosis = {"summary": "SSH configuration unavailable",
+        "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
+        "possible_causes": [], "recommended_actions": [], "confidence": "high"}
+    result = _run([(200, _response([_call("run_doctor", {"profile_name": "server"})])),
+        (200, _response([_call("submit_diagnosis", diagnosis)]))], calls, requests)
+    assert result.error_code == "AGENT_MODEL_INVALID_RESPONSE"
+    assert result.diagnosis is None
+    assert calls == ["server"]

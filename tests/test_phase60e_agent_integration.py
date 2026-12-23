@@ -49,14 +49,14 @@ class _ScriptedModel:
         return decision
 
 
-def _diagnosis(stage: str, evidence_id: str) -> FinalDiagnosisDecision:
+def _diagnosis(stage: str, evidence_id: str, verdict="fault") -> FinalDiagnosisDecision:
     return FinalDiagnosisDecision(StructuredDiagnosis(
         summary="Fixture diagnostic result",
         diagnosis_stage=stage,
         evidence_ids=(evidence_id,),
         possible_causes=(),
         recommended_actions=(),
-        confidence="low",
+        confidence="low", verdict=verdict,
     ))
 
 
@@ -94,7 +94,7 @@ def test_registry_agent_handles_tool_exception_without_leaking_or_stopping_docto
     model = _ScriptedModel([
         ToolCallDecision("check_ssh_transport", {"profile_name": "fixture"}),
         ToolCallDecision("run_doctor", {"profile_name": "fixture"}),
-        _diagnosis("connection.ssh", "connection.ssh.config"),
+        _diagnosis("connection.ssh", "connection.ssh.config", "healthy"),
     ])
     result = AgentRunner(registry, model).run(AgentRequest("fixture", "diagnose"))
     assert result.status == "completed"

@@ -46,3 +46,24 @@ id_rsa
 id_rsa.*
 id_ed25519
 id_ed25519.*
+
+# Desktop build, local QA and connection state (never publish)
+/desktop-deps/
+/desktop-build*/
+/desktop-package*/
+/desktop-spec*/
+/desktop-pyi-cache*/
+/desktop-smoke-*/
+/desktop-exe-qa-*/
+/qa-home-*/
+/frontend-test-home/
+/.ssh/
+/profiles/
+/runtime/
+/known_hosts
+/known_hosts.*
+*.sqlite
+*.sqlite3
+*.db
+*.exe
+*.zip

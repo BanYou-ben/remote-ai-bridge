@@ -4,6 +4,7 @@ import {
   confirmHost,
   discoverLocalProxy,
   prepareHost,
+  getProfile,
   setupManagedProfile,
 } from '../api/rab.js'
 
@@ -36,6 +37,9 @@ export function useManagedSetup() {
   const result = ref(null)
   const submitting = ref(false)
   const error = ref(null)
+  const uncertainSetup = ref(null)
+  const observedProfile = ref(null)
+  const checkingProfile = ref(false)
 
   function clearError() {
     error.value = null
@@ -102,6 +106,10 @@ export function useManagedSetup() {
       currentStep.value = 4
     } catch (caught) {
       error.value = caught
+      if (caught.details?.outcome_unknown) {
+        // Do not replay a host-trust write. Read the host key again before any confirmation.
+        invalidateHostConfirmation()
+      }
     } finally {
       submitting.value = false
     }
@@ -153,27 +161,46 @@ export function useManagedSetup() {
     }
   }
 
+  async function checkSetupOutcome() {
+    if (!uncertainSetup.value || checkingProfile.value) return
+    checkingProfile.value = true
+    try {
+      const profile = await getProfile(uncertainSetup.value)
+      observedProfile.value = profile?.name === uncertainSetup.value ? 'present' : 'unverified'
+    } catch (caught) {
+      observedProfile.value = caught?.code === 'PROFILE_NOT_FOUND' ? 'absent' : 'unverified'
+    } finally {
+      checkingProfile.value = false
+    }
+  }
+
   async function submit() {
-    if (!confirmedFingerprint.value || !selectedProxy.value) return
+    if (submitting.value || uncertainSetup.value || !confirmedFingerprint.value || !selectedProxy.value) return
     submitting.value = true
     clearError()
+    const payload = {
+      name: form.name,
+      host: form.host,
+      username: form.username,
+      password: form.password,
+      port: Number(form.port),
+      confirmed_fingerprint: confirmedFingerprint.value,
+      selected_local_proxy_port: selectedProxy.value,
+      auto_reconnect: form.autoReconnect,
+      start_remote_port: Number(form.startRemotePort),
+      max_remote_port_attempts: Number(form.maxRemotePortAttempts),
+      endpoint_probe_url: form.endpointProbeUrl,
+    }
     try {
-      result.value = await setupManagedProfile({
-        name: form.name,
-        host: form.host,
-        username: form.username,
-        password: form.password,
-        port: Number(form.port),
-        confirmed_fingerprint: confirmedFingerprint.value,
-        selected_local_proxy_port: selectedProxy.value,
-        auto_reconnect: form.autoReconnect,
-        start_remote_port: Number(form.startRemotePort),
-        max_remote_port_attempts: Number(form.maxRemotePortAttempts),
-        endpoint_probe_url: form.endpointProbeUrl,
-      })
+      result.value = await setupManagedProfile(payload)
       currentStep.value = 6
     } catch (caught) {
       error.value = caught
+      if (caught.details?.outcome_unknown) {
+        uncertainSetup.value = payload.name
+        form.password = ''
+        await checkSetupOutcome()
+      }
     } finally {
       form.password = ''
       submitting.value = false
@@ -191,6 +218,10 @@ export function useManagedSetup() {
     result,
     submitting,
     error,
+    uncertainSetup,
+    observedProfile,
+    checkingProfile,
+    checkSetupOutcome,
     prepare,
     confirmFingerprint,
     acceptKnownFingerprint,

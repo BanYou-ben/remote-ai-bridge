@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, SecretStr, StrictBool, StrictInt, StrictStr
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, StrictStr, model_validator
 
 from app.domain.health import CheckResult
 from app.domain.profile import Profile
@@ -16,10 +18,71 @@ class StrictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+REQUEST_ID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+
+
 class AIDiagnosisRequest(StrictRequest):
     question: StrictStr
+    api_key: SecretStr | None = None
+    consent: StrictBool | None = None
+    request_id: StrictStr | None = Field(default=None, pattern=REQUEST_ID_PATTERN)
+
+
+class AIChatHistoryMessage(StrictRequest):
+    role: Literal["user", "assistant"]
+    content: StrictStr = Field(min_length=1, max_length=6000)
+
+
+class AIChatRequest(StrictRequest):
+    request_id: StrictStr = Field(pattern=REQUEST_ID_PATTERN)
+    question: StrictStr = Field(min_length=1, max_length=2000)
+    history: list[AIChatHistoryMessage] = Field(default_factory=list, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_dialogue(self) -> "AIChatRequest":
+        if not self.question.strip() or not any(c.isprintable() and not c.isspace() for c in self.question):
+            raise ValueError("question is blank")
+        if len(self.history) % 2 or any(
+            item.role != ("user" if index % 2 == 0 else "assistant")
+            or not item.content.strip()
+            or not any(c.isprintable() and not c.isspace() for c in item.content)
+            for index, item in enumerate(self.history)
+        ):
+            raise ValueError("history must contain complete alternating user and assistant turns")
+        if len(self.question) + sum(len(item.content) for item in self.history) > 6000:
+            raise ValueError("chat context is too long")
+        return self
+
+
+class AISettingsRequest(StrictRequest):
     api_key: SecretStr
-    consent: StrictBool
+
+
+class AIDiagnosisCancelRequest(StrictRequest):
+    request_id: StrictStr = Field(pattern=REQUEST_ID_PATTERN)
+
+
+class ConnectIntentRequest(StrictRequest):
+    text: StrictStr
+
+
+class ConnectConfirmationRequest(StrictRequest):
+    confirmation_token: StrictStr = Field(min_length=1, max_length=128)
+    accepted: StrictBool
+
+
+class RepairPrepareRequest(StrictRequest):
+    action: Literal["retry_connection", "replace_local_proxy_port"]
+    local_proxy_port: StrictInt | None = Field(default=None, ge=1, le=65535)
+
+
+class RepairConfirmRequest(StrictRequest):
+    confirmation_token: StrictStr = Field(min_length=1, max_length=128)
+    accepted: StrictBool
+
+
+class RepairVerifyRequest(StrictRequest):
+    verification_token: StrictStr = Field(min_length=1, max_length=128)
 
 
 class RuntimeSnapshotResponse(BaseModel):
@@ -114,6 +177,8 @@ class ProfileDeleteResponse(BaseModel):
     name: str
     stopped_owned_process: bool
     removed_stale_runtime: bool
+    local_only: bool | None = None
+    credentials_retained: bool | None = None
 
     @classmethod
     def from_result(cls, result: ProfileDeleteResult) -> "ProfileDeleteResponse":
@@ -121,6 +186,8 @@ class ProfileDeleteResponse(BaseModel):
             name=result.name,
             stopped_owned_process=result.stopped_owned_process,
             removed_stale_runtime=result.removed_stale_runtime,
+            local_only=result.local_only,
+            credentials_retained=result.credentials_retained,
         )
 
 

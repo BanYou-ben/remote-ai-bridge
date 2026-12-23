@@ -55,7 +55,7 @@ Registry 通过 `create_services()` 装配，全部声明为 `read_only`。Agent
 由用户在 Windows 的 BY 环境、项目根目录执行，替换 `<测试Profile名>`：
 
 ```powershell
-D:\anaconda\envs\BY\python.exe -m tools.validation.agent_model_validation --profile <测试Profile名> --question "请检查 SSH、隧道、代理和 Linux 资源状态，并基于证据诊断" --max-steps 6
+python -m tools.validation.agent_model_validation --profile <测试Profile名> --question "请检查 SSH、隧道、代理和 Linux 资源状态，并基于证据诊断" --max-steps 6
 ```
 
 入口显示模型、费用和数据外发提示；用户同意后输入大写 `YES`，再通过本地隐藏输入提供 Key（或事先自行配置 `DEEPSEEK_API_KEY`）。不要把密钥粘贴进问题或命令参数。

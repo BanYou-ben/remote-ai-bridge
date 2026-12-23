@@ -29,7 +29,7 @@
 启动本地后端（项目根目录）：
 
 ```powershell
-D:\anaconda\envs\BY\python.exe -m app.cli serve
+python -m app.cli serve
 ```
 
 另开终端启动前端：

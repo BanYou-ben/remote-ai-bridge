@@ -11,6 +11,7 @@ export function useRuntimeControls({ onRuntimeUpdate, pollIntervalMs = 1000, tim
   const doctor = reactive({ open: false, profileName: '', loading: false, report: null, error: null })
   const waits = new Map()
   let disposed = false
+  let doctorSequence = 0
 
   function stateFor(name) {
     return actionState[name] ?? 'idle'
@@ -61,7 +62,12 @@ export function useRuntimeControls({ onRuntimeUpdate, pollIntervalMs = 1000, tim
       updateRuntime(initial)
       if (!terminalStates.has(initial.state)) await pollRuntime(name, terminalStates)
     } catch (error) {
-      if (!disposed) actionErrors[name] = error
+      if (!disposed) {
+        actionErrors[name] = error
+        if (error?.details?.outcome_unknown) {
+          try { updateRuntime(await getRuntime(name)) } catch { /* preserve uncertainty warning */ }
+        }
+      }
     } finally {
       if (!disposed) actionState[name] = 'idle'
     }
@@ -79,6 +85,8 @@ export function useRuntimeControls({ onRuntimeUpdate, pollIntervalMs = 1000, tim
     if (isBusy(name) || disposed) return
     actionState[name] = 'diagnosing'
     actionErrors[name] = null
+    const sequence = ++doctorSequence
+    const isCurrent = () => !disposed && doctor.open && sequence === doctorSequence && doctor.profileName === name
     doctor.open = true
     doctor.profileName = name
     doctor.loading = true
@@ -86,22 +94,28 @@ export function useRuntimeControls({ onRuntimeUpdate, pollIntervalMs = 1000, tim
     doctor.error = null
     try {
       const report = await runDoctor(name)
-      if (!disposed) doctor.report = report
+      if (isCurrent()) doctor.report = report
     } catch (error) {
-      if (!disposed) doctor.error = error
+      if (isCurrent()) doctor.error = error
     } finally {
       if (!disposed) {
-        doctor.loading = false
+        if (isCurrent()) doctor.loading = false
         actionState[name] = 'idle'
       }
     }
   }
 
   function closeDoctor() {
+    ++doctorSequence
     doctor.open = false
+    doctor.loading = false
+    doctor.report = null
+    doctor.error = null
+    doctor.profileName = ''
   }
 
   function dispose() {
+    closeDoctor()
     disposed = true
     for (const [timer, resolve] of waits) {
       clearTimeout(timer)

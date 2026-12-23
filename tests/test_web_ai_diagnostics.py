@@ -37,7 +37,7 @@ class FakeModel:
         if self.calls == 1:
             return ToolCallDecision("run_doctor", {"profile_name": "selected_profile"})
         return FinalDiagnosisDecision(StructuredDiagnosis(
-            "SSH check failed", "connection.ssh", ("connection.ssh.config",), (), (), "low"
+            "SSH check failed", "connection.ssh", ("connection.ssh.config",), (), (), "low", "fault"
         ))
 
 
@@ -120,6 +120,46 @@ def test_safe_metrics_drop_nonfinite_values_and_sensitive_fields():
     assert _safe_metrics("get_remote_top_processes", {"metrics": {"processes": [{"name": "private"}]}}) == {}
 
 
+def test_evidence_preserves_only_allowlisted_failure_codes_and_fixed_details():
+    from app.services.agent.web_diagnostics import _safe_evidence
+    from app.services.ai.schemas import DiagnosticEvidence
+    known = DiagnosticEvidence('connection.proxy.tcp', 'connection', 'private-host', 'FAIL', 'secret details', 'LOCAL_PROXY_REFUSED', None)
+    result = _safe_evidence(known)
+    assert result.error_code == 'LOCAL_PROXY_REFUSED'
+    assert result.detail == 'Local proxy refused the connection'
+    assert 'private-host' not in str(result.to_dict())
+    unknown = DiagnosticEvidence('connection.proxy.tcp', 'connection', 'private-host', 'FAIL', 'secret details', 'SECRET_CODE', None)
+    result = _safe_evidence(unknown)
+    assert result.error_code is None
+    assert 'secret' not in str(result.to_dict()).lower()
+
+
+def test_public_result_includes_sanitized_diagnosis_fields():
+    from app.services.agent.agent_contract import AgentRunResult
+    from app.services.agent.web_diagnostics import public_result
+    diagnosis = StructuredDiagnosis('summary', 'connection.ssh', ('connection.ssh.config',),
+        ('possible secret fixture-key',), ('check configuration',), 'medium', 'fault')
+    evidence = {'id': 'connection.ssh.config', 'status': 'FAIL'}
+    observation = AgentObservation('run_doctor', {}, True, {'evidence': [evidence]}, None, 'done')
+    result = public_result(AgentRunResult('completed', diagnosis, (observation,), 1), 'fixture-key')
+    assert result['diagnosis']['confidence'] == 'medium'
+    assert result['diagnosis']['recommended_actions'] == ['check configuration']
+    assert result['diagnosis']['evidence_ids'] == ['connection.ssh.config']
+    assert 'fixture-key' not in json.dumps(result)
+
+
+def test_public_evidence_only_exposes_allowlisted_error_codes():
+    from app.services.agent.agent_contract import AgentRunResult
+    from app.services.agent.web_diagnostics import public_result
+    observation = AgentObservation('run_doctor', {}, True, {'evidence': [
+        {'id': 'connection.proxy.tcp', 'status': 'FAIL', 'error_code': 'LOCAL_PROXY_REFUSED'},
+        {'id': 'connection.ssh.config', 'status': 'FAIL', 'error_code': 'PRIVATE_SECRET_CODE'},
+    ]}, None, 'done')
+    result = public_result(AgentRunResult('failed', None, (observation,), 1), '')
+    assert result['evidence'][0]['error_code'] == 'LOCAL_PROXY_REFUSED'
+    assert 'error_code' not in result['evidence'][1]
+
+
 def test_ai_gate_refuses_duplicate_run_before_model(monkeypatch):
     services = _services()
     monkeypatch.setattr("app.api.routes.create_deepseek_model", lambda *args: (_ for _ in ()).throw(AssertionError("must not run")))
@@ -151,7 +191,7 @@ def test_agent_blocks_unapproved_registered_tool():
 
 def test_web_to_real_adapter_http_mock_multistep_is_minimized(monkeypatch):
     requests = []
-    diagnosis = {"summary": "SSH check failed", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}
+    diagnosis = {"summary": "SSH check failed", "verdict": "fault", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}
     def transport(request):
         payload = json.loads(request.content)
         requests.append(payload)

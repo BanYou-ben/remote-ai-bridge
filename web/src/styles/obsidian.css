@@ -148,6 +148,11 @@ input[type='checkbox'] { accent-color: #6595ee; }
 .doctor-check { border-color: var(--border); background: transparent; }
 .doctor-check > .doctor-check-main > p, .doctor-check-heading > div > span { color: #a9b1bc; }
 .ai-workbench { padding: 25px; }
+.ai-connect { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin: 16px 0; padding: 14px; border: 1px solid var(--border); border-radius: 9px; background: #191b1f; }
+.ai-connect label { display: grid; gap: 6px; flex: 1 1 250px; color: #c9d0da; font-size: 12px; }
+.ai-connect input { min-width: 0; padding: 10px; }
+.ai-connect span, .ai-connect p { color: #d5dce5; font-size: 12px; }
+.ai-connect p { width: 100%; margin: 0; }
 .ai-provider { padding: 7px 10px; border: 1px solid #3b4d67; border-radius: 7px; color: #a9c5f4; background: #26364d; font-size: 11px; white-space: nowrap; }
 .ai-notice { padding: 12px 14px; color: #adb8c7; background: #191e26; border: 1px solid #303c4f; border-radius: 8px; font-size: 12px; line-height: 1.6; }
 .ai-layout { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(280px, 1fr); gap: 22px; margin-top: 18px; }

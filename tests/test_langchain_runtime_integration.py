@@ -25,7 +25,7 @@ def test_real_langchain_graph_multistep_grounded_diagnosis():
     registry.register(Tool(profile_tool_definition("run_doctor", "Diagnose"), ProfileNameArguments, doctor))
     model = OfflineChat(responses=[
         call("run_doctor", {"profile_name": "selected_profile"}, "a"),
-        call("DiagnosisOutput", {"summary": "SSH check failed", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "b"),
+        call("DiagnosisOutput", {"summary": "SSH check failed", "verdict": "fault", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "b"),
     ])
     result = run_web_diagnostics(registry, model, "server", "check connection", "fixture")
     assert executed == ["server"]
@@ -34,7 +34,7 @@ def test_real_langchain_graph_multistep_grounded_diagnosis():
 
 
 def test_real_langchain_rejects_fabricated_evidence():
-    model = OfflineChat(responses=[call("DiagnosisOutput", {"summary": "invented", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "a")])
+    model = OfflineChat(responses=[call("DiagnosisOutput", {"summary": "invented", "verdict": "fault", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "a")])
     result = run_web_diagnostics(ToolRegistry(), model, "server", "check", "fixture")
     assert result.status == "failed"
     assert result.diagnosis is None
@@ -67,7 +67,7 @@ def test_fastapi_calls_real_langchain_and_returns_grounded_result(monkeypatch):
     services.runtime_manager.shutdown.return_value = SimpleNamespace(completed=True)
     model = OfflineChat(responses=[
         call("run_doctor", {"profile_name": "selected_profile"}, "a"),
-        call("DiagnosisOutput", {"summary": "SSH check failed", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "b"),
+        call("DiagnosisOutput", {"summary": "SSH check failed", "verdict": "fault", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "b"),
     ])
     monkeypatch.setattr("app.api.routes.create_deepseek_model", lambda secret: model)
     with TestClient(create_app(services=services), base_url="http://127.0.0.1:8000") as client:
@@ -75,6 +75,7 @@ def test_fastapi_calls_real_langchain_and_returns_grounded_result(monkeypatch):
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
     assert response.json()["diagnosis"]["evidence_ids"] == ["connection.ssh.config"]
+    assert response.json()["diagnosis"]["verdict"] == "fault"
     assert "fixture" not in response.text
 
 
@@ -108,7 +109,7 @@ def test_real_langchain_rejects_cross_profile_without_executing():
         return ToolResult("run_doctor", True, {})
     registry.register(Tool(profile_tool_definition("run_doctor", "Diagnose"), ProfileNameArguments, doctor))
     model = OfflineChat(responses=[call("run_doctor", {"profile_name": "another_profile"}, "a"),
-        call("DiagnosisOutput", {"summary": "bad", "diagnosis_stage": "unknown", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "b")])
+        call("DiagnosisOutput", {"summary": "bad", "verdict": "unknown", "diagnosis_stage": "unknown", "evidence_ids": ["connection.ssh.config"], "possible_causes": [], "recommended_actions": [], "confidence": "low"}, "b")])
     result = run_web_diagnostics(registry, model, "server", "check", "fixture")
     assert result.status == "failed"
     assert not executed
@@ -132,7 +133,7 @@ def test_real_langchain_model_call_limit_stops_repeated_tools():
         return ToolResult("run_doctor", True, {})
     registry.register(Tool(profile_tool_definition("run_doctor", "Diagnose"), ProfileNameArguments, doctor))
     model = OfflineChat(responses=[call("run_doctor", {"profile_name": "selected_profile"}, str(i)) for i in range(6)])
-    result = run_web_diagnostics(registry, model, "server", "check", "fixture")
+    result = run_web_diagnostics(registry, model, "server", "check", "fixture", max_model_calls=6)
     assert result.error_code == "AGENT_MAX_STEPS"
     assert 1 <= len(executed) <= 6
 
@@ -146,7 +147,7 @@ def test_real_chatdeepseek_and_langchain_use_mock_http_transport():
         requests.append(json.loads(request.content))
         name = "run_doctor" if len(requests) == 1 else "DiagnosisOutput"
         args = {"profile_name": "selected_profile"} if len(requests) == 1 else {
-            "summary": "SSH check failed", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
+            "summary": "SSH check failed", "verdict": "fault", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
             "possible_causes": [], "recommended_actions": [], "confidence": "low"}
         body = {"id": "fixture", "object": "chat.completion", "created": 1, "model": "deepseek-flash", "choices": [{
             "index": 0, "finish_reason": "tool_calls", "message": {"role": "assistant", "content": None,
@@ -192,7 +193,7 @@ def test_production_factory_uses_auto_tool_choice_with_real_langchain():
         requests.append(payload)
         name = "run_doctor" if len(requests) == 1 else "DiagnosisOutput"
         args = {"profile_name": "selected_profile"} if len(requests) == 1 else {
-            "summary": "SSH check failed", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
+            "summary": "SSH check passed", "verdict": "healthy", "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
             "possible_causes": [], "recommended_actions": [], "confidence": "low"}
         return httpx2.Response(200, json={"id": "fixture", "object": "chat.completion", "created": 1,
             "model": "deepseek-flash", "choices": [{"index": 0, "finish_reason": "tool_calls",
@@ -213,3 +214,25 @@ def test_production_factory_uses_auto_tool_choice_with_real_langchain():
     assert len(requests) == 2
     assert all(payload.get("tool_choice") == "auto" for payload in requests)
     assert result.diagnosis.evidence_ids == ("connection.ssh.config",)
+
+
+def test_langchain_pass_evidence_does_not_authorize_fault():
+    registry = ToolRegistry()
+    registry.register(Tool(profile_tool_definition("run_doctor", "Diagnose"), ProfileNameArguments,
+        lambda args: ToolResult("run_doctor", True, {"evidence": [{
+            "id": "connection.ssh.config", "category": "connection", "name": "fixture",
+            "status": "PASS", "detail": "configuration available", "error_code": None, "http_status": None}]})))
+    model = OfflineChat(responses=[
+        call("run_doctor", {"profile_name": "selected_profile"}, "a"),
+        call("DiagnosisOutput", {"summary": "SSH configuration unavailable", "verdict": "fault",
+            "diagnosis_stage": "connection.ssh", "evidence_ids": ["connection.ssh.config"],
+            "possible_causes": [], "recommended_actions": [], "confidence": "high"}, "b")])
+    result = run_web_diagnostics(registry, model, "server", "check", "fixture")
+    # The false AI fault is still rejected; only deterministic unknown
+    # partial evidence can be returned from the completed PASS check.
+    assert result.status == "partial"
+    assert result.error_code == "AGENT_DIAGNOSIS_INVALID"
+    assert result.diagnosis.verdict == "unknown"
+    assert result.diagnosis.confidence == "low"
+    assert result.diagnosis.summary != "SSH configuration unavailable"
+    assert result.observations[0].data["evidence"][0]["status"] == "PASS"

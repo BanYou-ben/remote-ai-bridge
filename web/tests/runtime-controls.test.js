@@ -154,6 +154,19 @@ describe('runtime controls', () => {
     expect(wrapper.text()).toContain('profile is busy')
   })
 
+  it('reconciles an uncertain connect once without replaying it', async () => {
+    connectRuntime.mockRejectedValueOnce({code:'WRITE_TIMEOUT_UNKNOWN', message:'verify before retry', retryable:false, details:{outcome_unknown:true}})
+    getRuntime.mockResolvedValueOnce(snapshot('CONNECTING'))
+    const wrapper = await mountDashboard()
+    await wrapper.get('[data-test="connect-lab-server"]').trigger('click')
+    await flushPromises()
+    expect(getRuntime).toHaveBeenCalledWith('lab-server')
+    expect(connectRuntime).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).toContain('WRITE_TIMEOUT_UNKNOWN')
+    expect(wrapper.text()).toContain('verify before retry')
+    wrapper.unmount()
+  })
+
   it('runs doctor and renders the report', async () => {
     const wrapper = await mountDashboard()
     await wrapper.get('[data-test="doctor-lab-server"]').trigger('click')

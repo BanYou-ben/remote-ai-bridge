@@ -48,6 +48,7 @@ def _diagnosis(
         possible_causes=("SSH transport ended.",),
         recommended_actions=("Run diagnostics again.",),
         confidence="high",
+        verdict="fault",
     )
 
 
@@ -306,6 +307,7 @@ def test_final_diagnosis_text_is_redacted_in_run_result() -> None:
         possible_causes=("token=RAB-TOKEN",),
         recommended_actions=("Authorization: Bearer RAB-BEARER",),
         confidence="low",
+        verdict="fault",
     )
     model = ScriptedAgentModel(
         [

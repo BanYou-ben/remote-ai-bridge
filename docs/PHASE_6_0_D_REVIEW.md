@@ -19,7 +19,7 @@
 在用户明确授权付费请求后，由用户在本机项目根目录执行：
 
 ```powershell
-D:\anaconda\envs\BY\python.exe -m tools.validation.deepseek_isolated_probe
+python -m tools.validation.deepseek_isolated_probe
 ```
 
 入口先显示费用和数据说明；只有输入 `YES` 才继续，然后在本机通过 `getpass` 输入 DeepSeek API Key。不要在聊天、命令参数或日志中提供密钥。本机需具备 BY 环境及可连接 DeepSeek 的网络。

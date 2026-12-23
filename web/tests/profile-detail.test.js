@@ -234,3 +234,21 @@ describe('ProfileDetailView', () => {
     expect(push).not.toHaveBeenCalled()
   })
 })
+
+
+it('reloads backend profile after an uncertain write and does not replay it', async () => {
+  vi.clearAllMocks()
+  const wrapper = mountView()
+  await flushPromises()
+  updateProfile.mockRejectedValueOnce({code:'WRITE_TIMEOUT_UNKNOWN',message:'verify before retry', details:{outcome_unknown:true}})
+  getProfile.mockResolvedValueOnce({...managedProfile, local_proxy_port:7899})
+  await wrapper.get('[data-test="local-proxy-port"]').setValue('7899')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(updateProfile).toHaveBeenCalledTimes(1)
+  expect(getProfile).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[data-test="local-proxy-port"]').element.value).toBe('7899')
+  expect(wrapper.text()).toContain('WRITE_TIMEOUT_UNKNOWN')
+  expect(wrapper.get('[data-test="save-status"]').text()).toBe('\u7ed3\u679c\u672a\u77e5')
+  wrapper.unmount()
+})

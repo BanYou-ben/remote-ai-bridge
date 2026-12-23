@@ -38,6 +38,8 @@ identifier with at least two segments, for example "connection.ssh" or
 in each segment; start every segment with a letter. Never put spaces, hyphens,
 or Chinese text in diagnosis_stage. The first segment must match the category
 of at least one cited evidence item. Cite only collected evidence IDs.
+Use verdict fault only with cited FAIL evidence at the same stage, healthy only with cited
+PASS and no relevant FAIL or SKIP, or unknown with stage unknown and low confidence.
 Do not expose or request passwords, tokens, private keys, or internal reasoning."""
 
 
@@ -239,6 +241,7 @@ class OpenAICompatibleResponsesAgentModel:
                 "type": "object",
                 "properties": {
                     "summary": {"type": "string"},
+                    "verdict": {"type": "string", "enum": ["fault", "healthy", "unknown"]},
                     "diagnosis_stage": {
                         "type": "string",
                         "pattern": DIAGNOSIS_STAGE_RE.pattern,
@@ -272,6 +275,7 @@ class OpenAICompatibleResponsesAgentModel:
                 },
                 "required": [
                     "summary",
+                    "verdict",
                     "diagnosis_stage",
                     "evidence_ids",
                     "possible_causes",
@@ -287,6 +291,7 @@ class OpenAICompatibleResponsesAgentModel:
     def _parse_diagnosis(cls, payload: Mapping[object, object]) -> StructuredDiagnosis:
         expected = {
             "summary",
+            "verdict",
             "diagnosis_stage",
             "evidence_ids",
             "possible_causes",
@@ -303,6 +308,7 @@ class OpenAICompatibleResponsesAgentModel:
                 possible_causes=cls._string_tuple(payload, "possible_causes"),
                 recommended_actions=cls._string_tuple(payload, "recommended_actions"),
                 confidence=cls._required_string(payload, "confidence"),
+                verdict=cls._required_string(payload, "verdict"),
             )
         except (TypeError, DiagnosisValidationError):
             raise cls._invalid_response() from None
@@ -419,7 +425,7 @@ def _portable_schema(schema: object) -> object:
 
 
 def _diagnosis_error_detail(payload: Mapping[object, object]) -> str:
-    expected = {"summary", "diagnosis_stage", "evidence_ids", "possible_causes", "recommended_actions", "confidence"}
+    expected = {"summary", "diagnosis_stage", "evidence_ids", "possible_causes", "recommended_actions", "confidence", "verdict"}
     if set(payload) != expected:
         return "INVALID_DIAGNOSIS_FIELDS"
     summary = payload.get("summary")
@@ -435,6 +441,8 @@ def _diagnosis_error_detail(payload: Mapping[object, object]) -> str:
         value = payload.get(name)
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             return "INVALID_DIAGNOSIS_LISTS"
+    if payload.get("verdict") not in ("fault", "healthy", "unknown"):
+        return "INVALID_DIAGNOSIS_VERDICT"
     if payload.get("confidence") not in ("low", "medium", "high"):
         return "INVALID_DIAGNOSIS_CONFIDENCE"
     return "INVALID_DIAGNOSIS"

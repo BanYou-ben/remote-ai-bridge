@@ -63,6 +63,7 @@ def valid_output(**overrides: object) -> str:
     payload: dict[str, object] = {
         "summary": "The tunnel process exited during startup.",
         "diagnosis_stage": "connection.tunnel",
+        "verdict": "fault",
         "evidence_ids": ["connection.tunnel.process"],
         "possible_causes": ["The SSH transport may have ended early."],
         "recommended_actions": ["Retry the connection and run diagnostics again."],

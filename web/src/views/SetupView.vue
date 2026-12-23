@@ -98,7 +98,19 @@ const currentVisibleStep = computed(
           <pre v-if="Object.keys(setup.error.value.details || {}).length">{{ JSON.stringify(setup.error.value.details, null, 2) }}</pre>
         </div>
 
-        <form v-if="setup.currentStep.value === 1" class="form-grid setup-form" @submit.prevent="setup.prepare">
+        <div v-if="setup.uncertainSetup.value" class="setup-inline-note" data-test="setup-outcome" role="status">
+          <div>
+            <strong>&#x64cd;&#x4f5c;&#x7ed3;&#x679c;&#x672a;&#x77e5;</strong>
+            <p v-if="setup.checkingProfile.value">&#x6b63;&#x5728;&#x6838;&#x5b9e;&#x8fde;&#x63a5;&#x914d;&#x7f6e;&#x2026;</p>
+            <p v-else-if="setup.observedProfile.value === 'present'">&#x5df2;&#x770b;&#x5230;&#x540c;&#x540d;&#x914d;&#x7f6e;&#xff0c;&#x8bf7;&#x67e5;&#x770b;&#x5b9e;&#x9645;&#x5185;&#x5bb9;&#xff0c;&#x4e0d;&#x4ee3;&#x8868;&#x672c;&#x6b21;&#x521b;&#x5efa;&#x5df2;&#x786e;&#x8ba4;&#x6210;&#x529f;&#x3002;</p>
+            <p v-else-if="setup.observedProfile.value === 'absent'">&#x6682;&#x672a;&#x53d1;&#x73b0;&#x914d;&#x7f6e;&#xff0c;&#x540e;&#x53f0;&#x53ef;&#x80fd;&#x4ecd;&#x5728;&#x5904;&#x7406;&#x3002;</p>
+            <p v-else>&#x65e0;&#x6cd5;&#x786e;&#x8ba4;&#x914d;&#x7f6e;&#x72b6;&#x6001;&#x3002;</p>
+            <button class="secondary-button" data-test="check-setup-outcome" type="button" :disabled="setup.checkingProfile.value" @click="setup.checkSetupOutcome">&#x5237;&#x65b0;&#x6838;&#x5b9e;</button>
+            <RouterLink v-if="setup.observedProfile.value === 'present'" class="secondary-button button-link" :to="`/profiles/${encodeURIComponent(setup.uncertainSetup.value)}`">&#x67e5;&#x770b;&#x914d;&#x7f6e;</RouterLink>
+            <RouterLink v-else class="secondary-button button-link" to="/profiles">&#x67e5;&#x770b;&#x8fde;&#x63a5;&#x5217;&#x8868;</RouterLink>
+          </div>
+        </div>
+        <form v-else-if="setup.currentStep.value === 1" class="form-grid setup-form" @submit.prevent="setup.prepare">
           <div class="setup-section-heading wide">
             <div class="setup-section-number">01</div>
             <div>
@@ -110,19 +122,19 @@ const currentVisibleStep = computed(
 
           <label>
             <span>配置名称</span>
-            <input v-model.trim="setup.form.name" data-test="name" required autocomplete="off" placeholder="例如：lab-server">
+            <input v-model.trim="setup.form.name" data-test="name" :disabled="setup.submitting.value" required autocomplete="off" placeholder="例如：lab-server">
           </label>
           <label>
             <span>主机地址</span>
-            <input v-model.trim="setup.form.host" data-test="host" required autocomplete="off" placeholder="例如：example.test">
+            <input v-model.trim="setup.form.host" data-test="host" :disabled="setup.submitting.value" required autocomplete="off" placeholder="例如：example.test">
           </label>
           <label>
             <span>用户名</span>
-            <input v-model.trim="setup.form.username" data-test="username" required autocomplete="username" placeholder="SSH 用户名">
+            <input v-model.trim="setup.form.username" data-test="username" :disabled="setup.submitting.value" required autocomplete="username" placeholder="SSH 用户名">
           </label>
           <label>
             <span>SSH 端口</span>
-            <input v-model.number="setup.form.port" data-test="ssh-port" required type="number" min="1" max="65535">
+            <input v-model.number="setup.form.port" data-test="ssh-port" :disabled="setup.submitting.value" required type="number" min="1" max="65535">
           </label>
 
           <div class="setup-inline-note wide">
@@ -190,7 +202,7 @@ const currentVisibleStep = computed(
             >
               继续检测本地代理 →
             </button>
-            <button class="secondary-button" data-test="edit-server" type="button" @click="setup.editServer">修改服务器信息</button>
+            <button class="secondary-button" data-test="edit-server" type="button" :disabled="setup.submitting.value" @click="setup.editServer">修改服务器信息</button>
           </div>
         </div>
 
@@ -239,7 +251,7 @@ const currentVisibleStep = computed(
           <div class="form-actions setup-form-actions">
             <button v-if="setup.proxyDiscovery.value" class="secondary-button" type="button" :disabled="setup.submitting.value" @click="setup.discoverProxy">重新检测</button>
             <button class="primary-button" data-test="continue-setup" type="button" :disabled="!setup.selectedProxy.value" @click="setup.continueToSetup">继续 →</button>
-            <button class="secondary-button" data-test="edit-server" type="button" @click="setup.editServer">修改服务器信息</button>
+            <button class="secondary-button" data-test="edit-server" type="button" :disabled="setup.submitting.value" @click="setup.editServer">修改服务器信息</button>
           </div>
         </div>
 
@@ -255,23 +267,23 @@ const currentVisibleStep = computed(
 
           <label class="wide setup-password-field">
             <span>SSH 密码</span>
-            <input v-model="setup.form.password" data-test="password" required type="password" autocomplete="current-password" placeholder="仅用于本次认证">
+            <input v-model="setup.form.password" data-test="password" :disabled="setup.submitting.value" required type="password" autocomplete="current-password" placeholder="仅用于本次认证">
             <small>密码不会写入 localStorage、sessionStorage 或日志。</small>
           </label>
           <label>
             <span>起始远端端口</span>
-            <input v-model.number="setup.form.startRemotePort" type="number" min="1" max="65535">
+            <input v-model.number="setup.form.startRemotePort" :disabled="setup.submitting.value" type="number" min="1" max="65535">
           </label>
           <label>
             <span>最大端口尝试数</span>
-            <input v-model.number="setup.form.maxRemotePortAttempts" type="number" min="1">
+            <input v-model.number="setup.form.maxRemotePortAttempts" :disabled="setup.submitting.value" type="number" min="1">
           </label>
           <label class="wide">
             <span>Endpoint Probe URL</span>
-            <input v-model.trim="setup.form.endpointProbeUrl" type="url" required>
+            <input v-model.trim="setup.form.endpointProbeUrl" :disabled="setup.submitting.value" type="url" required>
           </label>
           <label class="checkbox-field wide setup-checkbox-field">
-            <input v-model="setup.form.autoReconnect" type="checkbox">
+            <input v-model="setup.form.autoReconnect" :disabled="setup.submitting.value" type="checkbox">
             <span>自动重连</span>
           </label>
 
@@ -284,7 +296,7 @@ const currentVisibleStep = computed(
           </div>
 
           <div class="form-actions wide setup-form-actions">
-            <button class="primary-button" data-test="submit-setup" type="submit" :disabled="setup.submitting.value">
+            <button class="primary-button" data-test="submit-setup" type="submit" :disabled="setup.submitting.value || !!setup.uncertainSetup.value">
               {{ setup.submitting.value ? '正在创建……' : '创建连接配置 →' }}
             </button>
           </div>

@@ -31,7 +31,7 @@ DeepSeek [Responses 指南](https://api-docs.deepseek.com/guides/responses_api/)
 2. 在项目目录运行以下命令，替换 Profile 名称：
 
    ```powershell
-   D:\anaconda\envs\BY\python.exe -m tools.validation.agent_model_validation --profile <profile-name> --question "检查当前连接状态" --max-steps 4
+   python -m tools.validation.agent_model_validation --profile <profile-name> --question "检查当前连接状态" --max-steps 4
    ```
 
 3. 阅读入口的费用和数据外发提示，用户仅在同意后输入 `YES`。确认至少一次真实只读工具调用、下一轮基于观察继续、最终 `completed` 且 Evidence ID 与诊断领域匹配。不要分享密钥或未脱敏网络信息。

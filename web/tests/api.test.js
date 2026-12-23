@@ -47,23 +47,28 @@ describe('RAB API client', () => {
   it.each([
     [connectRuntime, '/runtime/team%2Fprofile/connect'],
     [disconnectRuntime, '/runtime/team%2Fprofile/disconnect'],
-    [runDoctor, '/doctor/team%2Fprofile'],
   ])('posts to the expected action endpoint', async (request, path) => {
     const post = vi.spyOn(client, 'post').mockResolvedValue({ data: { ok: true } })
     await request('team/profile')
     expect(post).toHaveBeenCalledWith(path)
   })
 
+  it('uses the Doctor-specific multi-probe deadline', async () => {
+    const post = vi.spyOn(client, 'post').mockResolvedValue({ data: {} })
+    await runDoctor('team/profile')
+    expect(post).toHaveBeenCalledWith('/doctor/team%2Fprofile', undefined, { timeout: 120000 })
+  })
+
   it.each([
-    [prepareHost, '/setup/host/prepare'],
-    [confirmHost, '/setup/host/confirm'],
-    [discoverLocalProxy, '/setup/local-proxy/discover'],
-    [setupManagedProfile, '/setup/managed'],
-  ])('posts setup payloads to the expected endpoint', async (request, path) => {
+    [prepareHost, '/setup/host/prepare', 45000],
+    [confirmHost, '/setup/host/confirm', 45000],
+    [discoverLocalProxy, '/setup/local-proxy/discover', 180000],
+    [setupManagedProfile, '/setup/managed', 600000],
+  ])('posts setup payloads with the operation-specific deadline', async (request, path, timeout) => {
     const post = vi.spyOn(client, 'post').mockResolvedValue({ data: { ok: true } })
     const payload = { marker: 'safe' }
     await request(payload)
-    expect(post).toHaveBeenCalledWith(path, payload)
+    expect(post).toHaveBeenCalledWith(path, payload, { timeout })
   })
 
   it('updates and deletes encoded profile names', async () => {

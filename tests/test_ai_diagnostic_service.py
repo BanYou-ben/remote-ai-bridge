@@ -65,6 +65,7 @@ def diagnosis(
         possible_causes=("The process may have encountered an SSH transport failure.",),
         recommended_actions=("Run diagnostics again after retrying the connection.",),
         confidence="medium",
+        verdict="fault",
     )
 
 

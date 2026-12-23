@@ -2,8 +2,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SetupView from '../src/views/SetupView.vue'
+import { useManagedSetup } from '../src/composables/useManagedSetup.js'
 import {
   confirmHost,
+  getProfile,
   discoverLocalProxy,
   prepareHost,
   setupManagedProfile,
@@ -12,6 +14,7 @@ import {
 vi.mock('../src/api/rab.js', () => ({
   prepareHost: vi.fn(),
   confirmHost: vi.fn(),
+  getProfile: vi.fn(),
   discoverLocalProxy: vi.fn(),
   setupManagedProfile: vi.fn(),
 }))
@@ -255,4 +258,53 @@ describe('SetupView managed setup wizard', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('BACKEND_UNAVAILABLE')
   })
+})
+
+
+it('reconciles uncertain setup by read-only lookup and never replays the write', async () => {
+  vi.clearAllMocks()
+  const wrapper = mountView()
+  await reachPasswordStep(wrapper)
+  setupManagedProfile.mockRejectedValueOnce({code:'WRITE_TIMEOUT_UNKNOWN', message:'verify before retry', retryable:false, details:{outcome_unknown:true}})
+  getProfile.mockRejectedValueOnce({code:'PROFILE_NOT_FOUND'}).mockResolvedValueOnce(managedProfile)
+  await wrapper.get('[data-test="password"]').setValue('fixture-password')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(getProfile).toHaveBeenCalledWith('managed-lab')
+  expect(wrapper.get('[data-test="setup-outcome"]').exists()).toBe(true)
+  expect(wrapper.find('[data-test="submit-setup"]').exists()).toBe(false)
+  expect(wrapper.find('[data-test="password"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('fixture-password')
+  await wrapper.get('[data-test="check-setup-outcome"]').trigger('click')
+  await flushPromises()
+  expect(getProfile).toHaveBeenCalledTimes(2)
+  expect(setupManagedProfile).toHaveBeenCalledTimes(1)
+  expect(wrapper.find('[href="/profiles/managed-lab"]').exists()).toBe(true)
+  wrapper.unmount()
+})
+
+
+it('reconciles the submitted profile name even if form state changes before a late timeout', async () => {
+  vi.clearAllMocks()
+  let reject
+  setupManagedProfile.mockReturnValueOnce(new Promise((_, fail) => { reject = fail }))
+  getProfile.mockResolvedValueOnce(managedProfile)
+  const setup = useManagedSetup()
+  setup.form.name = 'managed-lab'
+  setup.form.host = 'example.test'
+  setup.form.username = 'alice'
+  setup.form.password = 'fixture-password'
+  setup.confirmedFingerprint.value = fingerprint
+  setup.selectedProxy.value = healthyProxy.port
+  const pending = setup.submit()
+  expect(setupManagedProfile).toHaveBeenCalledWith(expect.objectContaining({name:'managed-lab'}))
+  setup.form.name = 'different-profile'
+  reject({code:'WRITE_TIMEOUT_UNKNOWN', details:{outcome_unknown:true}})
+  await pending
+  expect(getProfile).toHaveBeenCalledTimes(1)
+  expect(getProfile).toHaveBeenCalledWith('managed-lab')
+  expect(setup.uncertainSetup.value).toBe('managed-lab')
+  expect(setup.form.password).toBe('')
+  await setup.submit()
+  expect(setupManagedProfile).toHaveBeenCalledTimes(1)
 })

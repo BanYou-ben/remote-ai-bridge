@@ -1,0 +1,47 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import AIModelSettings from '../src/components/AIModelSettings.vue'
+import { getAISettings, saveAISettings, clearAISettings, runAIDiagnosis } from '../src/api/rab.js'
+vi.mock('../src/api/rab.js',()=>({getAISettings:vi.fn(),saveAISettings:vi.fn(),clearAISettings:vi.fn(),runAIDiagnosis:vi.fn()}))
+beforeEach(()=>{vi.resetAllMocks();getAISettings.mockResolvedValue({configured:false})})
+describe('AI model settings',()=>{
+  it('shows only configured boolean, immediately clears new password, and clearing settings never runs diagnosis',async()=>{
+    let resolve
+    saveAISettings.mockReturnValueOnce(new Promise(r=>resolve=r))
+    clearAISettings.mockResolvedValueOnce({configured:false})
+    const w=mount(AIModelSettings);await flushPromises()
+    expect(w.get('[data-test="model-settings-status"]').text()).toBe('未配置')
+    const key=w.get('[data-test="model-settings-key"]')
+    expect(key.attributes('type')).toBe('password')
+    expect(key.element.value).toBe('')
+    await key.setValue('fixture-private-key')
+    await w.get('[data-test="model-settings-form"]').trigger('submit')
+    expect(saveAISettings).toHaveBeenCalledExactlyOnceWith({api_key:'fixture-private-key'})
+    expect(key.element.value).toBe('')
+    expect(w.get('[data-test="model-settings-save"]').attributes('disabled')).toBeDefined()
+    resolve({configured:true,api_key:'should-never-render'})
+    await flushPromises()
+    expect(w.get('[data-test="model-settings-status"]').text()).toBe('已配置')
+    expect(w.text()).not.toContain('fixture-private-key')
+    expect(w.text()).not.toContain('should-never-render')
+    expect(key.element.value).toBe('')
+    await w.get('[data-test="model-settings-delete"]').trigger('click');await flushPromises()
+    expect(clearAISettings).toHaveBeenCalledTimes(1)
+    expect(w.get('[data-test="model-settings-status"]').text()).toBe('未配置')
+    expect(w.emitted('changed').map(x=>x[0])).toEqual([false,true,false])
+    expect(runAIDiagnosis).not.toHaveBeenCalled()
+    w.unmount()
+  })
+  it('saving configuration failure clears input and does not claim success or retry',async()=>{
+    saveAISettings.mockRejectedValueOnce({code:'WRITE_TIMEOUT_UNKNOWN',details:{outcome_unknown:true}})
+    const w=mount(AIModelSettings);await flushPromises()
+    await w.get('[data-test="model-settings-key"]').setValue('fixture-key')
+    await w.get('form').trigger('submit');await flushPromises()
+    expect(w.get('[data-test="model-settings-key"]').element.value).toBe('')
+    expect(w.get('[role="alert"]').text()).toContain('保存结果未知')
+    expect(w.get('[data-test="model-settings-status"]').text()).toBe('未配置')
+    expect(saveAISettings).toHaveBeenCalledTimes(1)
+    expect(runAIDiagnosis).not.toHaveBeenCalled()
+    w.unmount()
+  })
+})

@@ -4,6 +4,24 @@ All notable changes to Remote AI Bridge are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses semantic versioning for release tags.
 
+## [0.5.0-rc.11] - 2026-12-23
+
+### Added
+
+- Windows WebView2 desktop entry, protected local API, instance lock, portable build verification and user-local settings.
+- Saved DPAPI model credentials, ordinary chat with bounded session context, separate AI diagnostics, tool evidence validation and cancellation.
+- Explicitly confirmed local-only profile removal and constrained repairs with independent readback.
+
+### Fixed
+
+- Prevent visible SSH child consoles and retain ownership-scoped process cleanup.
+- Improve runtime-state accuracy, reconnect, operation isolation, unknown-outcome and stale-response handling.
+- Separate ordinary questions from diagnostic intents while retaining explicit SSH checks and local connection status queries.
+
+### Validation
+
+- 1,205 backend tests, 189 frontend tests, 37 native synthetic scenarios, independently verified frozen EXE cold start. No new live SSH or paid model requests in this acceptance.
+
 ## [0.4.0] - 2026-09-26
 
 ### Added

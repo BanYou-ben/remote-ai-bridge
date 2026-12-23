@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 from typing import IO, Sequence
+from app.infrastructure.windows_job import WindowsChildJob
 
 
 @dataclass(frozen=True)
@@ -29,12 +30,14 @@ class ManagedProcess:
         argv: Sequence[str],
         stdout_file: IO[str],
         stderr_file: IO[str],
+        job: WindowsChildJob | None = None,
     ) -> None:
         self._process = process
         self.argv = tuple(argv)
         self._stdout_file = stdout_file
         self._stderr_file = stderr_file
         self._collected: ProcessResult | None = None
+        self._job = job
 
     @property
     def pid(self) -> int:
@@ -72,6 +75,9 @@ class ManagedProcess:
     def _collect(self) -> ProcessResult:
         if self._collected is not None:
             return self._collected
+        if self._job is not None:
+            self._job.close()
+            self._job = None
         self._stdout_file.flush()
         self._stderr_file.flush()
         self._stdout_file.seek(0)
@@ -84,13 +90,53 @@ class ManagedProcess:
         return self._collected
 
 
+def _creation_flags(*, managed: bool = False) -> int:
+    # All ProcessRunner commands are intentionally non-interactive (stdin is
+    # DEVNULL; output is captured). A windowed Windows parent must not launch
+    # a visible console for SSH, ssh-keygen, or diagnostic subprocesses.
+    # Preserve the pre-existing process-group semantics for managed children.
+    if os.name != "nt":
+        return 0
+    flags = subprocess.CREATE_NO_WINDOW
+    if managed:
+        flags |= subprocess.CREATE_NEW_PROCESS_GROUP
+    return flags
+
+
+def _run_owned(argv, *, timeout, check=False, **kwargs):
+    if os.name != "nt":
+        return subprocess.run(argv, timeout=timeout, check=check, **kwargs)
+    # Contain only the new Popen handle. If setup fails, stop exactly that child
+    # instead of leaving a new untracked SSH process.
+    with subprocess.Popen(argv, **kwargs) as process:
+        job = None
+        try:
+            job = WindowsChildJob(process)
+            try:
+                stdout, stderr = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                if process.poll() is None:
+                    process.kill()
+                job.close()
+                stdout, stderr = process.communicate()
+                exc.stdout, exc.stderr = stdout, stderr
+                raise
+            return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+        finally:
+            if job is not None:
+                job.close()
+            elif process.poll() is None:
+                process.kill()
+                process.wait()
+
+
 class ProcessRunner:
     def run(self, argv: Sequence[str], timeout: float) -> ProcessResult:
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         safe_argv = tuple(str(value) for value in argv)
         try:
-            completed = subprocess.run(
+            completed = _run_owned(
                 safe_argv,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -101,6 +147,7 @@ class ProcessRunner:
                 shell=False,
                 timeout=timeout,
                 check=False,
+                creationflags=_creation_flags(),
             )
         except subprocess.TimeoutExpired as exc:
             return ProcessResult(
@@ -126,9 +173,10 @@ class ProcessRunner:
 
     def start_managed(self, argv: Sequence[str]) -> ManagedProcess | ProcessResult:
         safe_argv = tuple(str(value) for value in argv)
-        creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+        creation_flags = _creation_flags(managed=True)
         stdout_file = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
         stderr_file = tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace")
+        process = None
         try:
             process = subprocess.Popen(
                 safe_argv,
@@ -141,15 +189,19 @@ class ProcessRunner:
                 shell=False,
                 creationflags=creation_flags,
             )
+            job = WindowsChildJob(process)
         except FileNotFoundError as exc:
             stdout_file.close()
             stderr_file.close()
             return ProcessResult(safe_argv, None, "", str(exc), "EXECUTABLE_NOT_FOUND")
         except OSError as exc:
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait()
             stdout_file.close()
             stderr_file.close()
             return ProcessResult(safe_argv, None, "", str(exc), "PROCESS_START_FAILED")
-        return ManagedProcess(process, safe_argv, stdout_file, stderr_file)
+        return ManagedProcess(process, safe_argv, stdout_file, stderr_file, job)
 
 
 def wait_for_start(process: ManagedProcess, timeout: float, poll_interval: float = 0.05) -> ProcessResult | None:

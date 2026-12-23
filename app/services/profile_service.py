@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
@@ -30,12 +31,19 @@ class ProfileDeleteResult:
     name: str
     stopped_owned_process: bool = False
     removed_stale_runtime: bool = False
+    local_only: bool | None = None
+    credentials_retained: bool | None = None
 
 
 class ProfileService:
     def __init__(self, store: ProfileStore, tunnel: TunnelManager) -> None:
         self.store = store
         self.tunnel = tunnel
+        self._runtime_delete_guard = lambda name, **kwargs: nullcontext()
+
+    def bind_runtime_delete_guard(self, guard) -> None:
+        """Synchronize local runtime registry deletion with the profile store lock."""
+        self._runtime_delete_guard = guard
 
     def list(self) -> list[Profile]:
         return self.store.list_profiles()
@@ -74,7 +82,7 @@ class ProfileService:
         except ProfileValidationError as exc:
             raise RABError("PROFILE_INVALID", str(exc), details={"name": name}) from exc
 
-    def update(self, name: str, changes: Mapping[str, Any]) -> Profile:
+    def update(self, name: str, changes: Mapping[str, Any], *, expected_profile: Profile | None = None) -> Profile:
         if not changes:
             raise RABError("PROFILE_UPDATE_EMPTY", "no profile fields were provided", details={"name": name})
         invalid_fields = sorted(set(changes) - UPDATABLE_PROFILE_FIELDS)
@@ -87,6 +95,8 @@ class ProfileService:
         try:
             with self.store.supervisor_lock(name):
                 current = self.store.load_profile(name)
+                if expected_profile is not None and current != expected_profile:
+                    raise RABError("REPAIR_EVIDENCE_CHANGED", "profile changed; prepare repair again")
                 if self.store.load_runtime(name) is not None:
                     raise RABError(
                         "PROFILE_RUNTIME_ACTIVE",
@@ -105,10 +115,33 @@ class ProfileService:
         except ProfileValidationError as exc:
             raise RABError("PROFILE_INVALID", str(exc), details={"name": name}) from exc
 
-    def delete(self, name: str) -> ProfileDeleteResult:
+    def delete(self, name: str, *, local_only: bool = False) -> ProfileDeleteResult:
         try:
-            with self.store.supervisor_lock(name):
+            # The runtime guard exits before this store lock is released: a
+            # same-name creation cannot inherit the old worker.
+            with self.store.supervisor_lock(name), self._runtime_delete_guard(
+                name, **({"local_only": True} if local_only else {})
+            ):
                 profile = self.store.load_profile(name)
+                if local_only:
+                    try:
+                        evidence_exists = self.store.runtime_evidence_exists(name)
+                    except OSError as exc:
+                        raise RABError(
+                            "PROFILE_DELETE_RUNTIME_REMAINS",
+                            "runtime evidence cannot be checked; deletion refused",
+                            details={"name": name},
+                        ) from exc
+                    if evidence_exists:
+                        raise RABError(
+                            "PROFILE_DELETE_RUNTIME_REMAINS",
+                            "runtime evidence exists; safely resolve it before removing local configuration",
+                            details={"name": name},
+                        )
+                    # Deliberately preserve all key files, trust records and remote
+                    # artifacts; this operation deletes only one profile JSON.
+                    self.store.delete_profile(name)
+                    return ProfileDeleteResult(name, local_only=True, credentials_retained=True)
                 if profile.schema_version == 2 or profile.profile_type == "managed":
                     raise RABError(
                         "MANAGED_PROFILE_CREDENTIAL_CLEANUP_REQUIRED",

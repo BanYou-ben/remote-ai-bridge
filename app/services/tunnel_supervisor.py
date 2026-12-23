@@ -41,6 +41,8 @@ class TunnelSupervisor:
         self.local_proxy = local_proxy
         self.tunnel_manager = tunnel_manager
         self.policy = policy or SupervisorPolicy()
+        self.expected_profile = None
+        self.expected_no_runtime = False
         self._snapshot_lock = threading.RLock()
         self._snapshot = SupervisorSnapshot(
             profile_name=profile_name,
@@ -64,6 +66,18 @@ class TunnelSupervisor:
                         SupervisorState.FAILED,
                         error_code="PROFILE_NOT_FOUND",
                         message=str(exc),
+                    )
+                if self.expected_profile is not None and profile != self.expected_profile:
+                    return self._publish(
+                        SupervisorState.FAILED,
+                        error_code='CONNECT_PROFILE_CHANGED',
+                        message='profile changed; request confirmation again',
+                    )
+                if self.expected_no_runtime and self.store.load_runtime(self.profile_name) is not None:
+                    return self._publish(
+                        SupervisorState.FAILED,
+                        error_code="REPAIR_PROFILE_BUSY",
+                        message="runtime evidence changed; no repair connection started",
                     )
                 return self._run_locked(profile, stop_event)
         except ProfileLockError as exc:
@@ -217,6 +231,18 @@ class TunnelSupervisor:
                             message=message,
                             active=active,
                         )
+                    # A confirmed absent forwarding listener is different from an
+                    # unreachable endpoint or an inconclusive remote check. Rechecking
+                    # the same live SSH process cannot recreate a lost reverse forward.
+                    # Only stop our exact owned process; cleanup refuses mismatched
+                    # identity and preserves ownership evidence on stop failure.
+                    if (active is not None and listener is failed_check
+                            and listener.error_code == "LISTENER_ABSENT"):
+                        cleanup = self._cleanup_active(profile, active)
+                        if not cleanup[0]:
+                            return self._cleanup_failure(cleanup, listener.error_code, message, active)
+                        active = None
+                        message = "verified missing reverse listener; stopped owned SSH tunnel, will reconnect"
                     attempt += 1
                     delay = self._backoff(backoff_index)
                     backoff_index += 1
@@ -232,6 +258,16 @@ class TunnelSupervisor:
                         break
                     continue
 
+                # Health checks do not by themselves prove the local SSH process
+                # still owns this runtime. Never publish READY if identity is lost.
+                if not self.tunnel_manager.inspector.matches(active.state):
+                    return self._publish(
+                        SupervisorState.FAILED,
+                        error_code="PROCESS_IDENTITY_MISMATCH",
+                        message="SSH process identity could not be verified after health probes",
+                        active=active,
+                        process_alive=False,
+                    )
                 attempt = 0
                 backoff_index = 0
                 self._publish(
@@ -341,6 +377,11 @@ class TunnelSupervisor:
         process_alive: bool | None = None,
     ) -> SupervisorSnapshot:
         runtime = active.state if active is not None else self.store.load_runtime(self.profile_name)
+        if process_alive is None and active is not None:
+            try:
+                process_alive = self.tunnel_manager.inspector.matches(active.state) is True
+            except Exception:
+                process_alive = None
         snapshot = SupervisorSnapshot(
             profile_name=self.profile_name,
             state=state,

@@ -36,7 +36,7 @@ watch(
   () => {
     if (syncingForm || saving.value) return
     saveState.value = 'dirty'
-    error.value = null
+    if (!error.value?.details?.outcome_unknown) error.value = null
   },
   { flush: 'sync' },
 )
@@ -63,36 +63,68 @@ async function load() {
 }
 
 async function save() {
-  if (saving.value) return
+  if (saving.value || deleting.value) return
+  const targetName = props.name
+  const sequence = loadSequence
   saving.value = true
   saveState.value = 'saving'
   error.value = null
   try {
-    profile.value = await updateProfile(props.name, {
+    const saved = await updateProfile(targetName, {
       local_proxy_port: Number(form.local_proxy_port),
       remote_port: Number(form.remote_port),
       auto_reconnect: Boolean(form.auto_reconnect),
       endpoint_probe_url: form.endpoint_probe_url,
     })
+    if (sequence !== loadSequence) return
+    profile.value = saved
     syncForm(profile.value, 'saved')
   } catch (caught) {
+    if (sequence !== loadSequence) return
     error.value = caught
-    saveState.value = 'error'
+    saveState.value = caught?.details?.outcome_unknown ? 'unknown' : 'error'
+    if (caught?.details?.outcome_unknown) {
+      // Read backend truth, but retain the warning: the original request may still be running.
+      try {
+        const observed = await getProfile(targetName)
+        if (sequence === loadSequence) {
+          profile.value = observed
+          syncForm(observed, 'unknown')
+        }
+      } catch { /* do not replace unknown-outcome warning */ }
+    }
   } finally {
     saving.value = false
   }
 }
 
 async function remove() {
+  if (deleting.value || saving.value) return
+  const targetName = props.name
+  const sequence = loadSequence
   if (!window.confirm(`确定删除连接配置 ${props.name} 吗？`)) return
   deleting.value = true
   error.value = null
   deleteNotice.value = ''
   try {
-    await deleteProfile(props.name)
-    await router.push('/profiles')
+    await deleteProfile(targetName)
+    if (sequence === loadSequence) await router.push('/profiles')
   } catch (caught) {
+    if (sequence !== loadSequence) return
     error.value = caught
+    if (caught?.details?.outcome_unknown) {
+      try {
+        const observed = await getProfile(targetName)
+        if (sequence === loadSequence) {
+          profile.value = observed
+          deleteNotice.value = '\u5f53\u524d\u4ecd\u80fd\u67e5\u5230\u914d\u7f6e\uff0c\u8bf7\u7a0d\u540e\u5237\u65b0\u6838\u5b9e\u3002'
+        }
+      } catch (readError) {
+        if (sequence === loadSequence && readError?.code === 'PROFILE_NOT_FOUND') {
+          deleteNotice.value = '\u5f53\u524d\u672a\u67e5\u5230\u914d\u7f6e\uff0c\u8bf7\u524d\u5f80\u8fde\u63a5\u5217\u8868\u6838\u5b9e\u3002'
+        }
+      }
+    }
     if (caught.code === 'MANAGED_PROFILE_CREDENTIAL_CLEANUP_REQUIRED') {
       deleteNotice.value = '该配置包含由 RAB 管理的 SSH 凭据，需要先完成安全凭据清理，当前网页暂不支持直接删除。'
     }
@@ -225,11 +257,11 @@ watch(() => props.name, load, { immediate: true })
                 :class="{
                   'is-dirty': saveState === 'dirty',
                   'is-saved': saveState === 'saved',
-                  'is-error': saveState === 'error',
+                  'is-error': saveState === 'error' || saveState === 'unknown',
                 }"
                 data-test="save-status"
               >
-                {{ saveState === 'dirty' ? '有未保存的修改' : saveState === 'saved' ? '✓ 已保存' : saveState === 'error' ? '保存失败' : '' }}
+                {{ saveState === 'dirty' ? '有未保存的修改' : saveState === 'saved' ? '✓ 已保存' : saveState === 'unknown' ? '\u7ed3\u679c\u672a\u77e5' : saveState === 'error' ? '保存失败' : '' }}
               </span>
             </div>
 

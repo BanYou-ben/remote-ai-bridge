@@ -76,6 +76,7 @@ def structured_diagnosis(
     ),
     confidence: str = "high",
     diagnosis_stage: str = "connection.tunnel",
+    verdict: str = "fault",
 ) -> StructuredDiagnosis:
     return StructuredDiagnosis(
         summary="The tunnel process exited before the remote listener became available.",
@@ -84,6 +85,7 @@ def structured_diagnosis(
         possible_causes=("The tunnel process exited during startup.",),
         recommended_actions=("Retry the connection and run diagnostics again.",),
         confidence=confidence,
+        verdict=verdict,
     )
 
 
@@ -154,6 +156,8 @@ def test_unknown_stage_can_reference_any_real_evidence_category() -> None:
     validate_diagnosis(
         structured_diagnosis(
             diagnosis_stage="unknown",
+            verdict="unknown",
+            confidence="low",
             evidence_ids=("connection.tunnel.process",),
         ),
         diagnostic_context(),
@@ -232,6 +236,7 @@ def test_empty_summary_is_rejected() -> None:
             possible_causes=(),
             recommended_actions=(),
             confidence="low",
+            verdict="fault",
         )
 
 
@@ -244,6 +249,7 @@ def test_empty_diagnosis_stage_is_rejected() -> None:
             possible_causes=(),
             recommended_actions=(),
             confidence="low",
+            verdict="fault",
         )
 
 
@@ -265,6 +271,7 @@ def test_diagnosis_stage_rejects_free_text(diagnosis_stage: str) -> None:
             possible_causes=(),
             recommended_actions=(),
             confidence="low",
+            verdict="fault",
         )
 
 
@@ -280,6 +287,7 @@ def test_diagnosis_stage_accepts_machine_readable_namespaces(diagnosis_stage: st
         possible_causes=(),
         recommended_actions=(),
         confidence="low",
+        verdict="fault",
     )
 
     assert diagnosis.diagnosis_stage == diagnosis_stage
